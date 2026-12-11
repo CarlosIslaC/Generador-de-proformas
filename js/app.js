@@ -103,14 +103,28 @@ const campos = {
   nota_total: $('#pf-nota'),
 };
 
+// true cuando hay cambios sin guardar (o es una proforma nueva)
+let modificado = false;
+
+function pintarBotones() {
+  const guardada = Boolean(actual.id) && !modificado;
+  $('#btn-imprimir').hidden = !guardada;
+  $('#btn-guardar-imprimir').hidden = guardada;
+  $('#btn-guardar').hidden = guardada;
+  $('#btn-guardar-imprimir').textContent = actual.id ? 'Guardar como nueva e imprimir' : 'Guardar e imprimir';
+}
+
 function cargarEnFormulario(p) {
   actual = { ...proformaVacia(), ...p };
+  modificado = !actual.id;
   if (!actual.items?.length) actual.items = [{ titulo: '', descripcion: '' }];
   for (const [k, el] of Object.entries(campos)) {
     el.value = k === 'total' && actual.total !== '' && actual.total != null ? formatoMonto(actual.total) : actual[k] ?? '';
   }
+  for (const el of Object.values(campos)) el.removeAttribute('aria-invalid');
   pintarItems();
   pintarEstadoEditor();
+  pintarBotones();
   pintarClienteVinculado();
   renderPreview();
   cargarPreviasCliente();
@@ -338,7 +352,11 @@ const alEditar = debounce(() => {
   guardarBorrador();
 }, 120);
 $('#form-proforma').addEventListener('input', (e) => {
-  if (e.target.id === 'buscar-cliente') return;
+  if (e.target.id === 'buscar-cliente' || e.target.id === 'buscar-plantilla') return;
+  if (!modificado) {
+    modificado = true;
+    pintarBotones();
+  }
   alEditar();
 });
 
@@ -346,6 +364,20 @@ $('#btn-nueva').addEventListener('click', () => {
   cargarEnFormulario(proformaVacia());
   mensaje($('#editor-msg'), '');
   $('#buscar-cliente').focus();
+});
+
+// Atajos: Ctrl+S guarda, Ctrl+P guarda (si hace falta) e imprime
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || $('#tab-editor').hidden || $('#vista-app').hidden || dlg.open) return;
+  const tecla = e.key.toLowerCase();
+  if (tecla === 's') {
+    e.preventDefault();
+    if (modificado) $('#form-proforma').requestSubmit($('#btn-guardar'));
+  } else if (tecla === 'p') {
+    e.preventDefault();
+    if (modificado) $('#form-proforma').requestSubmit($('#btn-guardar-imprimir'));
+    else imprimir();
+  }
 });
 
 /* =========================================================
@@ -435,6 +467,7 @@ function seleccionarCliente(c) {
   campos.cliente_direccion.value = c.direccion ?? '';
   inputBuscar.value = '';
   $('#buscar-plantilla').value = '';
+  $('#previas-det').open = true;
   cerrarResultados();
   pintarClienteVinculado();
   renderPreview();
@@ -521,9 +554,14 @@ async function cargarPreviasCliente() {
 }
 $('#lista-previas').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-plantilla]');
-  if (btn) usarComoPlantilla(btn.dataset.plantilla, { mantenerCliente: true });
+  if (!btn) return;
+  $('#previas-det').open = false;
+  usarComoPlantilla(btn.dataset.plantilla, { mantenerCliente: true });
 });
-$('#buscar-plantilla').addEventListener('input', debounce(cargarPreviasCliente, 300));
+$('#buscar-plantilla').addEventListener('input', debounce(() => {
+  $('#previas-det').open = true;
+  cargarPreviasCliente();
+}, 300));
 $('#buscar-plantilla').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
 });
@@ -623,6 +661,7 @@ for (const el of Object.values(campos)) {
 
 $('#form-proforma').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const yImprimir = e.submitter?.dataset.imprimir !== undefined;
   leerFormulario();
   if (!validar()) return;
 
@@ -653,8 +692,9 @@ $('#form-proforma').addEventListener('submit', async (e) => {
     registro.basada_en = actual.id || actual.basada_en || null;
     const { data: guardada, error } = await db.from('proformas').insert(registro).select().single();
     if (error) throw error;
-    mensaje(msg, `Proforma N.° ${numeroProforma(guardada.numero)} guardada. Ya puedes imprimirla.`, 'ok');
+    mensaje(msg, `Proforma N.° ${numeroProforma(guardada.numero)} guardada.`, 'ok');
     cargarEnFormulario(desdeDB(guardada));
+    if (yImprimir) imprimir();
   } catch (err) {
     console.error(err);
     const dup = err.code === '23505';
@@ -676,14 +716,12 @@ function desdeDB(p, extra = {}) {
 }
 
 /* ---------- Imprimir ---------- */
-$('#btn-imprimir').addEventListener('click', () => {
+function imprimir() {
   renderPreview();
-  if (!actual.id) {
-    const seguir = confirm('Esta proforma todavía no está guardada (no tiene número). ¿Imprimir de todos modos?');
-    if (!seguir) return;
-  }
-  window.print();
-});
+  // deja que el navegador pinte la hoja con el número antes de abrir el diálogo
+  requestAnimationFrame(() => setTimeout(() => window.print(), 50));
+}
+$('#btn-imprimir').addEventListener('click', imprimir);
 
 /* =========================================================
    Historial
@@ -760,13 +798,13 @@ async function usarComoPlantilla(id, { mantenerCliente = false } = {}) {
   }
 }
 
-async function abrirProforma(id, imprimir = false) {
+async function abrirProforma(id, conImpresion = false) {
   try {
     const p = await traerProforma(id);
     cargarEnFormulario(desdeDB(p));
     irATab('editor');
     mensaje($('#editor-msg'), '');
-    if (imprimir) requestAnimationFrame(() => setTimeout(() => window.print(), 150));
+    if (conImpresion) imprimir();
   } catch (err) {
     alert(`No se pudo abrir: ${err.message}`);
   }
@@ -921,6 +959,7 @@ async function iniciarApp() {
   mostrar('vista-app');
   const borrador = leerBorrador();
   cargarEnFormulario(borrador ? { ...proformaVacia(), ...borrador } : proformaVacia());
+  if (!actual.cliente_nombre) $('#buscar-cliente').focus();
   // Comprobar que el usuario tiene permiso (RLS devuelve vacío o error si no)
   const { error } = await db.from('clientes').select('id', { head: true, count: 'exact' });
   if (error) mensaje($('#editor-msg'), `Sin acceso a la base de datos: ${error.message}`, 'error');

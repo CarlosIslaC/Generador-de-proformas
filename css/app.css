@@ -47,7 +47,7 @@ input:focus-visible, textarea:focus-visible, button:focus-visible {
   outline: 3px solid var(--dorado);
   outline-offset: 2px;
 }
-input:user-invalid, textarea:user-invalid { border-color: var(--error); }
+input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--error); border-width: 2px; }
 
 .btn {
   font: inherit; font-weight: 600;
@@ -115,6 +115,16 @@ legend {
 }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.barra-acciones {
+  position: sticky; bottom: 0; z-index: 4; align-items: center;
+  background: #fff; margin: 12px -20px -18px; padding: 12px 20px;
+  border-top: 1px solid var(--linea); border-radius: 0 0 10px 10px;
+  box-shadow: 0 -4px 12px rgb(0 0 0 / 0.05);
+}
+.barra-acciones .msg { flex-basis: 100%; margin: 0; min-height: 0; }
+.barra-acciones .msg:empty { display: none; }
+.atajos { font-size: 0.8rem; color: var(--gris-sub); margin-left: auto; }
+.mini-historial summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; color: var(--dorado-osc); margin-bottom: 6px; }
 
 .estado {
   background: #fff3df; border-left: 4px solid var(--dorado);

@@ -119,8 +119,11 @@
             <label for="buscar-plantilla">Buscar plantilla en todas las proformas (por trabajo o cliente)</label>
             <input type="search" id="buscar-plantilla" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Ej.: techo, portón, baranda…">
           </div>
-          <ul id="lista-previas" class="lista-mini"></ul>
-          <p id="previas-vacio" class="mini-ayuda" hidden></p>
+          <details id="previas-det" open>
+            <summary>Ver historial</summary>
+            <ul id="lista-previas" class="lista-mini"></ul>
+            <p id="previas-vacio" class="mini-ayuda" hidden></p>
+          </details>
         </section>
       </fieldset>
 
@@ -162,11 +165,13 @@
         </div>
       </fieldset>
 
-      <div class="acciones">
-        <button type="submit" class="btn btn-primary">Guardar proforma</button>
-        <button type="button" class="btn" id="btn-imprimir">Imprimir</button>
+      <div class="acciones barra-acciones">
+        <button type="submit" class="btn btn-primary" id="btn-guardar-imprimir" data-imprimir>Guardar e imprimir</button>
+        <button type="submit" class="btn" id="btn-guardar">Solo guardar</button>
+        <button type="button" class="btn btn-primary" id="btn-imprimir" hidden>Imprimir</button>
+        <span class="atajos">Ctrl+S guarda · Ctrl+P imprime</span>
+        <p id="editor-msg" class="msg" role="status" aria-live="polite"></p>
       </div>
-      <p id="editor-msg" class="msg" role="status" aria-live="polite"></p>
     </form>
 
     <div class="preview-wrap" aria-label="Vista previa">
