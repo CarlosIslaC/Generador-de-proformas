@@ -1,0 +1,931 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_KEY, EMPRESA, NOTA_TOTAL_POR_DEFECTO } from './config.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const BORRADOR_KEY = 'proforma-borrador-v1';
+
+let db = null;
+
+/* =========================================================
+   Utilidades
+   ========================================================= */
+const escapar = (txt) =>
+  String(txt ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const hoyISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+function fechaLarga(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const txt = new Intl.DateTimeFormat('es-PE', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })
+    .format(new Date(y, m - 1, d))
+    .replace(',', '');
+  return txt.charAt(0).toUpperCase() + txt.slice(1);
+}
+
+function fechaCorta(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+const formatoMonto = (n) =>
+  new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n) || 0);
+
+function leerMonto(txt) {
+  const limpio = String(txt ?? '').replace(/[^\d.,-]/g, '').replace(/,/g, '');
+  const n = Number.parseFloat(limpio);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+}
+
+const numeroProforma = (n) => (n ? String(n).padStart(5, '0') : '—');
+
+// Quita caracteres que rompen los filtros .or() de PostgREST
+const limpiarBusqueda = (q) => q.replace(/[,()%*\\:"']/g, ' ').trim();
+
+function mensaje(el, texto, tipo = '') {
+  el.textContent = texto;
+  el.className = `msg ${tipo}`;
+}
+
+function debounce(fn, ms = 250) {
+  let t;
+  return (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  };
+}
+
+const textoNull = (v) => {
+  const s = String(v ?? '').trim();
+  return s === '' ? null : s;
+};
+
+/* =========================================================
+   Estado del editor
+   ========================================================= */
+function proformaVacia() {
+  return {
+    id: null,
+    numero: null,
+    basada_en: null,
+    basada_en_numero: null,
+    cliente_id: null,
+    cliente_nombre: '',
+    cliente_documento: '',
+    cliente_telefono: '',
+    cliente_direccion: '',
+    fecha: hoyISO(),
+    trabajo: '',
+    area: '',
+    items: [{ titulo: '', descripcion: '' }],
+    total: '',
+    nota_total: NOTA_TOTAL_POR_DEFECTO,
+  };
+}
+
+let actual = proformaVacia();
+
+const campos = {
+  cliente_nombre: $('#cli-nombre'),
+  cliente_documento: $('#cli-documento'),
+  cliente_telefono: $('#cli-telefono'),
+  cliente_direccion: $('#cli-direccion'),
+  fecha: $('#pf-fecha'),
+  trabajo: $('#pf-trabajo'),
+  area: $('#pf-area'),
+  total: $('#pf-total'),
+  nota_total: $('#pf-nota'),
+};
+
+function cargarEnFormulario(p) {
+  actual = { ...proformaVacia(), ...p };
+  if (!actual.items?.length) actual.items = [{ titulo: '', descripcion: '' }];
+  for (const [k, el] of Object.entries(campos)) {
+    el.value = k === 'total' && actual.total !== '' && actual.total != null ? formatoMonto(actual.total) : actual[k] ?? '';
+  }
+  pintarItems();
+  pintarEstadoEditor();
+  pintarClienteVinculado();
+  renderPreview();
+  cargarPreviasCliente();
+  guardarBorrador();
+}
+
+function leerFormulario() {
+  for (const [k, el] of Object.entries(campos)) actual[k] = el.value;
+  actual.items = $$('#items .item').map((li) => ({
+    titulo: $('.it-titulo', li).value,
+    descripcion: $('.it-desc', li).value,
+  }));
+}
+
+function pintarEstadoEditor() {
+  const titulo = $('#editor-titulo');
+  const estado = $('#editor-estado');
+  const btnAct = $('#btn-actualizar');
+  if (actual.id) {
+    titulo.textContent = `Proforma N.° ${numeroProforma(actual.numero)}`;
+    estado.hidden = false;
+    estado.textContent =
+      'Estás viendo una proforma guardada. "Guardar como nueva" crea otra con un número nuevo; "Guardar cambios en esta" corrige la misma.';
+    btnAct.hidden = false;
+  } else {
+    titulo.textContent = 'Nueva proforma';
+    btnAct.hidden = true;
+    if (actual.basada_en) {
+      estado.hidden = false;
+      estado.textContent = `Basada en la proforma N.° ${numeroProforma(actual.basada_en_numero)}. Edita lo que necesites y guárdala: tendrá un número nuevo.`;
+    } else {
+      estado.hidden = true;
+    }
+  }
+}
+
+/* ---------- Ítems ---------- */
+function pintarItems() {
+  const ol = $('#items');
+  ol.replaceChildren(
+    ...actual.items.map((it, i) => {
+      const li = document.createElement('li');
+      li.className = 'item';
+      li.innerHTML = `
+        <div class="campos">
+          <label class="visually-hidden" for="it-t-${i}">Título del ítem ${i + 1}</label>
+          <input id="it-t-${i}" class="it-titulo" placeholder="Título (ej.: Postes)" autocomplete="off">
+          <label class="visually-hidden" for="it-d-${i}">Descripción del ítem ${i + 1}</label>
+          <textarea id="it-d-${i}" class="it-desc" rows="2" placeholder="Descripción (Enter para nueva línea)"></textarea>
+        </div>
+        <div class="botones">
+          <button type="button" data-mover="-1" aria-label="Subir ítem ${i + 1}" title="Subir">↑</button>
+          <button type="button" data-mover="1" aria-label="Bajar ítem ${i + 1}" title="Bajar">↓</button>
+          <button type="button" data-quitar aria-label="Quitar ítem ${i + 1}" title="Quitar">✕</button>
+        </div>`;
+      $('.it-titulo', li).value = it.titulo ?? '';
+      $('.it-desc', li).value = it.descripcion ?? '';
+      return li;
+    }),
+  );
+}
+
+$('#btn-agregar-item').addEventListener('click', () => {
+  leerFormulario();
+  actual.items.push({ titulo: '', descripcion: '' });
+  pintarItems();
+  renderPreview();
+  $$('#items .it-titulo').at(-1)?.focus();
+});
+
+$('#items').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  leerFormulario();
+  const idx = $$('#items .item').indexOf(btn.closest('.item'));
+  if (btn.dataset.quitar !== undefined) {
+    actual.items.splice(idx, 1);
+    if (!actual.items.length) actual.items.push({ titulo: '', descripcion: '' });
+  } else if (btn.dataset.mover) {
+    const dest = idx + Number(btn.dataset.mover);
+    if (dest < 0 || dest >= actual.items.length) return;
+    [actual.items[idx], actual.items[dest]] = [actual.items[dest], actual.items[idx]];
+  }
+  pintarItems();
+  renderPreview();
+  guardarBorrador();
+});
+
+/* ---------- Vista previa ---------- */
+function renderPreview() {
+  leerFormulario();
+  const p = actual;
+  const items = p.items.filter((it) => it.titulo.trim() || it.descripcion.trim());
+  const monto = leerMonto(p.total);
+  const vacio = (txt, ph) => (String(txt).trim() ? escapar(txt) : `<span class="vacio">${ph}</span>`);
+
+  const datosCliente = [
+    p.cliente_documento.trim() && `<span><b>DNI/RUC</b>${escapar(p.cliente_documento)}</span>`,
+    p.cliente_telefono.trim() && `<span><b>Celular</b>${escapar(p.cliente_telefono)}</span>`,
+    p.cliente_direccion.trim() && `<span><b>Dirección</b>${escapar(p.cliente_direccion)}</span>`,
+  ].filter(Boolean);
+
+  $('#preview').innerHTML = `
+  <article class="hoja">
+    <header class="cab">
+      <div class="cab-logo"><img src="${escapar(EMPRESA.logo)}" alt=""></div>
+      <div class="cab-centro">
+        <div>
+          <div class="empresa">${escapar(EMPRESA.nombre)}</div>
+          <div class="barra"></div>
+          <div class="lema">${escapar(EMPRESA.lema)}</div>
+        </div>
+        <div class="desc">${escapar(EMPRESA.descripcion)}</div>
+        <b class="espec">${escapar(EMPRESA.especialidad)}</b>
+      </div>
+      <div class="cab-datos">
+        <div><div class="et">Oficina</div><div class="val">${escapar(EMPRESA.oficina)}</div></div>
+        <div><div class="et">Celular</div><div class="val">${escapar(EMPRESA.celular)}</div></div>
+        <div><div class="et">E-mail</div><div class="val">${escapar(EMPRESA.email)}</div></div>
+      </div>
+    </header>
+    <div class="franja"></div>
+
+    <div class="cuerpo">
+      <div class="titulo-fila">
+        <div>
+          <div class="titulo">Proforma</div>
+          <div class="subtitulo">Propuesta comercial de fabricación</div>
+        </div>
+        <div class="meta">
+          <div><div class="et">N.°</div><div class="val nro">${p.numero ? numeroProforma(p.numero) : '<span class="vacio">al guardar</span>'}</div></div>
+          <div><div class="et">Fecha</div><div class="val">${vacio(fechaLarga(p.fecha), 'Fecha')}</div></div>
+          <div><div class="et">Cliente</div><div class="val">${vacio(p.cliente_nombre, 'Nombre del cliente')}</div></div>
+        </div>
+      </div>
+      ${datosCliente.length ? `<div class="cliente-datos">${datosCliente.join('')}</div>` : ''}
+
+      <div class="proyecto">
+        <div class="proyecto-txt">
+          <div class="et-osc">Detalle del proyecto — Trabajo</div>
+          <div class="trabajo">${vacio(p.trabajo, 'Descripción del trabajo')}</div>
+        </div>
+        ${p.area.trim() ? `<div class="area"><div class="et-osc">Área</div><div class="area-val">${escapar(p.area)}</div></div>` : ''}
+      </div>
+
+      <div class="seccion">
+        <div class="seccion-t">Descripción técnica y alcance</div>
+        <div class="seccion-l"></div>
+        <div class="seccion-d">Fabricación e instalación</div>
+      </div>
+      <div class="tabla-items">
+        ${
+          items.length
+            ? items
+                .map(
+                  (it, i) => `
+          <div class="fila">
+            <div class="fila-n">${String(i + 1).padStart(2, '0')}</div>
+            <div class="fila-t">${escapar(it.titulo)}</div>
+            <div class="fila-d">${escapar(it.descripcion.trim())}</div>
+          </div>`,
+                )
+                .join('')
+            : '<div class="fila"><div></div><div class="vacio">Agrega ítems</div><div></div></div>'
+        }
+      </div>
+
+      <div class="inversion">
+        <div class="inversion-txt">
+          <div class="inversion-t">Inversión total</div>
+          ${p.nota_total.trim() ? `<div class="inversion-n">${escapar(p.nota_total)}</div>` : ''}
+        </div>
+        <div class="inversion-monto">
+          <div class="monto"><span class="s">S/</span><span class="v">${Number.isNaN(monto) ? '0.00' : formatoMonto(monto)}</span></div>
+        </div>
+      </div>
+
+      <div class="relleno"></div>
+
+      <div class="firmas">
+        <div>
+          <div class="firma-esp"></div>
+          <div class="firma-l">
+            <div class="firma-t">Contratista</div>
+            <div class="firma-s">Nombre y firma</div>
+            <div class="firma-dni">DNI: ${escapar(EMPRESA.dniContratista)}</div>
+          </div>
+        </div>
+        <div>
+          <div class="firma-esp"></div>
+          <div class="firma-l">
+            <div class="firma-t">Cliente</div>
+            <div class="firma-s">${p.cliente_nombre.trim() ? escapar(p.cliente_nombre) : 'Nombre y firma'}</div>
+            <div class="firma-dni">DNI: ${p.cliente_documento.trim() ? escapar(p.cliente_documento) : '______________________'}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pie-franja"></div>
+    <footer class="pie">
+      <div class="pie-1">${escapar(EMPRESA.nombre)}</div>
+      <div class="pie-2">${escapar(EMPRESA.lema)}</div>
+      <div>${escapar(EMPRESA.celular)} · ${escapar(EMPRESA.email)} · ${escapar(EMPRESA.ciudad)}</div>
+    </footer>
+  </article>`;
+}
+
+/* ---------- Borrador local (para no perder lo escrito) ---------- */
+function guardarBorrador() {
+  try {
+    leerFormulario();
+    localStorage.setItem(BORRADOR_KEY, JSON.stringify(actual));
+  } catch {
+    /* sin espacio o modo privado: no pasa nada */
+  }
+}
+function leerBorrador() {
+  try {
+    return JSON.parse(localStorage.getItem(BORRADOR_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+const alEditar = debounce(() => {
+  renderPreview();
+  guardarBorrador();
+}, 120);
+$('#form-proforma').addEventListener('input', (e) => {
+  if (e.target.id === 'buscar-cliente') return;
+  alEditar();
+});
+
+$('#btn-nueva').addEventListener('click', () => {
+  cargarEnFormulario(proformaVacia());
+  mensaje($('#editor-msg'), '');
+  $('#buscar-cliente').focus();
+});
+
+/* =========================================================
+   Clientes: búsqueda y autollenado en el editor
+   ========================================================= */
+async function buscarClientes(q, limite = 8) {
+  const t = limpiarBusqueda(q);
+  let consulta = db.from('clientes').select('*').order('nombre').limit(limite);
+  if (t) consulta = consulta.or(`nombre.ilike.%${t}%,documento.ilike.${t}%`);
+  const { data, error } = await consulta;
+  if (error) throw error;
+  return data;
+}
+
+const inputBuscar = $('#buscar-cliente');
+const listaRes = $('#resultados-cliente');
+
+function cerrarResultados() {
+  listaRes.hidden = true;
+  inputBuscar.setAttribute('aria-expanded', 'false');
+}
+
+const alBuscarCliente = debounce(async () => {
+  const q = inputBuscar.value.trim();
+  if (q.length < 2) return cerrarResultados();
+  try {
+    const clientes = await buscarClientes(q);
+    if (!clientes.length) {
+      listaRes.innerHTML = '<li><button type="button" data-nuevo>No está registrado. Llena sus datos abajo y se guardará con la proforma.</button></li>';
+    } else {
+      listaRes.innerHTML = clientes
+        .map(
+          (c) => `<li role="option"><button type="button" data-id="${escapar(c.id)}">
+            <strong>${escapar(c.nombre)}</strong>
+            <small>${escapar([c.documento && `DNI/RUC ${c.documento}`, c.telefono, c.direccion].filter(Boolean).join(' · ') || 'Sin más datos')}</small>
+          </button></li>`,
+        )
+        .join('');
+      listaRes._clientes = clientes;
+    }
+    listaRes.hidden = false;
+    inputBuscar.setAttribute('aria-expanded', 'true');
+  } catch (err) {
+    mensaje($('#editor-msg'), `No se pudo buscar: ${err.message}`, 'error');
+  }
+}, 250);
+
+inputBuscar.addEventListener('input', alBuscarCliente);
+inputBuscar.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') cerrarResultados();
+  if (e.key === 'ArrowDown' && !listaRes.hidden) {
+    e.preventDefault();
+    $('button', listaRes)?.focus();
+  }
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    $('button', listaRes)?.click();
+  }
+});
+listaRes.addEventListener('keydown', (e) => {
+  const botones = $$('button', listaRes);
+  const i = botones.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') { e.preventDefault(); botones[i + 1]?.focus(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); (botones[i - 1] ?? inputBuscar).focus(); }
+  if (e.key === 'Escape') { cerrarResultados(); inputBuscar.focus(); }
+});
+listaRes.addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.nuevo !== undefined) {
+    leerFormulario();
+    actual.cliente_id = null;
+    const q = inputBuscar.value.trim();
+    if (/^\d{8,11}$/.test(q)) campos.cliente_documento.value = q;
+    else campos.cliente_nombre.value = q;
+    cerrarResultados();
+    inputBuscar.value = '';
+    pintarClienteVinculado();
+    renderPreview();
+    campos.cliente_nombre.focus();
+    return;
+  }
+  const c = listaRes._clientes?.find((x) => x.id === btn.dataset.id);
+  if (c) seleccionarCliente(c);
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.buscador')) cerrarResultados();
+});
+
+function seleccionarCliente(c) {
+  leerFormulario();
+  actual.cliente_id = c.id;
+  campos.cliente_nombre.value = c.nombre ?? '';
+  campos.cliente_documento.value = c.documento ?? '';
+  campos.cliente_telefono.value = c.telefono ?? '';
+  campos.cliente_direccion.value = c.direccion ?? '';
+  inputBuscar.value = '';
+  cerrarResultados();
+  pintarClienteVinculado();
+  renderPreview();
+  guardarBorrador();
+  cargarPreviasCliente();
+  campos.trabajo.focus();
+}
+
+function pintarClienteVinculado() {
+  const chip = $('#cliente-vinculado');
+  if (actual.cliente_id) {
+    chip.hidden = false;
+    chip.innerHTML = `✓ Cliente registrado <button type="button" aria-label="Desvincular cliente" title="Desvincular">✕</button>`;
+  } else {
+    chip.hidden = true;
+  }
+}
+$('#cliente-vinculado').addEventListener('click', (e) => {
+  if (!e.target.closest('button')) return;
+  actual.cliente_id = null;
+  pintarClienteVinculado();
+  $('#previas-cliente').hidden = true;
+  guardarBorrador();
+});
+
+// Si escribe un DNI/RUC completo a mano, busca si ya existe y autollena
+campos.cliente_documento.addEventListener('change', async () => {
+  const doc = campos.cliente_documento.value.trim();
+  if (!db || actual.cliente_id || !/^\d{8}$|^\d{11}$/.test(doc)) return;
+  const { data } = await db.from('clientes').select('*').eq('documento', doc).maybeSingle();
+  if (data) {
+    seleccionarCliente(data);
+    mensaje($('#editor-msg'), `Cliente encontrado: ${data.nombre}. Se llenaron sus datos.`, 'ok');
+  }
+});
+
+async function cargarPreviasCliente() {
+  const box = $('#previas-cliente');
+  if (!db || !actual.cliente_id) {
+    box.hidden = true;
+    return;
+  }
+  const { data, error } = await db
+    .from('proformas')
+    .select('id, numero, fecha, trabajo, total')
+    .eq('cliente_id', actual.cliente_id)
+    .order('numero', { ascending: false })
+    .limit(10);
+  const otras = (data ?? []).filter((p) => p.id !== actual.id);
+  if (error || !otras.length) {
+    box.hidden = true;
+    return;
+  }
+  $('#lista-previas').innerHTML = otras
+    .map(
+      (p) => `<li>
+        <div class="info"><strong>N.° ${numeroProforma(p.numero)}</strong> · ${escapar(p.trabajo)}<br>
+          <span>${fechaCorta(p.fecha)} · S/ ${formatoMonto(p.total)}</span></div>
+        <button type="button" class="btn btn-sm" data-base="${escapar(p.id)}">Usar como base</button>
+      </li>`,
+    )
+    .join('');
+  box.hidden = false;
+}
+$('#lista-previas').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-base]');
+  if (btn) usarComoBase(btn.dataset.base);
+});
+
+/* =========================================================
+   Guardar proforma
+   ========================================================= */
+async function asegurarCliente() {
+  const datos = {
+    nombre: actual.cliente_nombre.trim(),
+    documento: textoNull(actual.cliente_documento),
+    telefono: textoNull(actual.cliente_telefono),
+    direccion: textoNull(actual.cliente_direccion),
+  };
+
+  if (actual.cliente_id) {
+    const { error } = await db.from('clientes').update(datos).eq('id', actual.cliente_id);
+    if (error) throw error;
+    return actual.cliente_id;
+  }
+
+  if (datos.documento) {
+    const { data: existente, error } = await db.from('clientes').select('id').eq('documento', datos.documento).maybeSingle();
+    if (error) throw error;
+    if (existente) {
+      const { error: e2 } = await db.from('clientes').update(datos).eq('id', existente.id);
+      if (e2) throw e2;
+      return existente.id;
+    }
+  }
+
+  const { data, error } = await db.from('clientes').insert(datos).select('id').single();
+  if (error) throw error;
+  return data.id;
+}
+
+function validar() {
+  const form = $('#form-proforma');
+  const errores = [];
+  const requeridos = [campos.cliente_nombre, campos.fecha, campos.trabajo, campos.total];
+  for (const el of requeridos) {
+    el.setCustomValidity('');
+    if (!el.value.trim()) {
+      el.setCustomValidity('Este dato es obligatorio.');
+      errores.push(el);
+    }
+  }
+  if (campos.total.value.trim() && Number.isNaN(leerMonto(campos.total.value))) {
+    campos.total.setCustomValidity('Escribe un monto, por ejemplo 8000.00');
+    errores.push(campos.total);
+  }
+  const doc = campos.cliente_documento.value.trim();
+  campos.cliente_documento.setCustomValidity('');
+  if (doc && !/^\d{8}$|^\d{11}$/.test(doc)) {
+    campos.cliente_documento.setCustomValidity('El DNI tiene 8 dígitos y el RUC 11.');
+    errores.push(campos.cliente_documento);
+  }
+  for (const el of Object.values(campos)) el.setAttribute('aria-invalid', String(errores.includes(el)));
+  if (errores.length) {
+    form.reportValidity();
+    errores[0].focus();
+    return false;
+  }
+  return true;
+}
+for (const el of Object.values(campos)) {
+  el.addEventListener('input', () => {
+    el.setCustomValidity('');
+    el.removeAttribute('aria-invalid');
+  });
+}
+
+$('#form-proforma').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const accion = e.submitter?.dataset.accion ?? 'nueva';
+  leerFormulario();
+  if (!validar()) return;
+
+  const msg = $('#editor-msg');
+  const botones = $$('#form-proforma .acciones button');
+  botones.forEach((b) => (b.disabled = true));
+  mensaje(msg, 'Guardando…');
+
+  try {
+    const clienteId = await asegurarCliente();
+    const registro = {
+      cliente_id: clienteId,
+      cliente_nombre: actual.cliente_nombre.trim(),
+      cliente_documento: textoNull(actual.cliente_documento),
+      cliente_telefono: textoNull(actual.cliente_telefono),
+      cliente_direccion: textoNull(actual.cliente_direccion),
+      fecha: actual.fecha,
+      trabajo: actual.trabajo.trim(),
+      area: textoNull(actual.area),
+      items: actual.items
+        .map((it) => ({ titulo: it.titulo.trim(), descripcion: it.descripcion.trim() }))
+        .filter((it) => it.titulo || it.descripcion),
+      total: leerMonto(actual.total),
+      nota_total: textoNull(actual.nota_total),
+    };
+
+    let guardada;
+    if (accion === 'actualizar' && actual.id) {
+      const { data, error } = await db.from('proformas').update(registro).eq('id', actual.id).select().single();
+      if (error) throw error;
+      guardada = data;
+      mensaje(msg, `Cambios guardados en la proforma N.° ${numeroProforma(data.numero)}.`, 'ok');
+    } else {
+      registro.basada_en = actual.id ?? actual.basada_en ?? null;
+      const { data, error } = await db.from('proformas').insert(registro).select().single();
+      if (error) throw error;
+      guardada = data;
+      mensaje(msg, `Proforma N.° ${numeroProforma(data.numero)} guardada. Ya puedes imprimirla.`, 'ok');
+    }
+    cargarEnFormulario(desdeDB(guardada));
+  } catch (err) {
+    console.error(err);
+    const dup = err.code === '23505';
+    mensaje(msg, dup ? 'Ya existe otro cliente con ese DNI/RUC.' : `No se pudo guardar: ${err.message}`, 'error');
+  } finally {
+    botones.forEach((b) => (b.disabled = false));
+  }
+});
+
+function desdeDB(p, extra = {}) {
+  return {
+    ...proformaVacia(),
+    ...Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? ''])),
+    total: p.total,
+    items: Array.isArray(p.items) ? p.items : [],
+    basada_en: p.basada_en || null,
+    ...extra,
+  };
+}
+
+/* ---------- Imprimir ---------- */
+$('#btn-imprimir').addEventListener('click', () => {
+  renderPreview();
+  if (!actual.id) {
+    const seguir = confirm('Esta proforma todavía no está guardada (no tiene número). ¿Imprimir de todos modos?');
+    if (!seguir) return;
+  }
+  window.print();
+});
+
+/* =========================================================
+   Historial
+   ========================================================= */
+async function cargarHistorial() {
+  const msg = $('#historial-msg');
+  const q = limpiarBusqueda($('#buscar-historial').value);
+  let consulta = db
+    .from('proformas')
+    .select('id, numero, fecha, cliente_nombre, cliente_documento, trabajo, total, basada_en')
+    .order('numero', { ascending: false })
+    .limit(100);
+  if (q) {
+    const filtros = [`cliente_nombre.ilike.%${q}%`, `trabajo.ilike.%${q}%`, `cliente_documento.ilike.${q}%`];
+    if (/^\d{1,9}$/.test(q)) filtros.push(`numero.eq.${Number(q)}`);
+    consulta = consulta.or(filtros.join(','));
+  }
+  mensaje(msg, 'Cargando…');
+  const { data, error } = await consulta;
+  if (error) return mensaje(msg, `No se pudo cargar: ${error.message}`, 'error');
+  $('#tbody-historial').innerHTML = data
+    .map(
+      (p) => `<tr>
+      <td class="nro">${numeroProforma(p.numero)}</td>
+      <td>${fechaCorta(p.fecha)}</td>
+      <td>${escapar(p.cliente_nombre)}${p.cliente_documento ? `<small>${escapar(p.cliente_documento)}</small>` : ''}</td>
+      <td>${escapar(p.trabajo)}</td>
+      <td class="num">S/ ${formatoMonto(p.total)}</td>
+      <td class="acc">
+        <button type="button" class="btn btn-sm btn-primary" data-base="${escapar(p.id)}">Usar como base</button>
+        <button type="button" class="btn btn-sm" data-abrir="${escapar(p.id)}">Abrir</button>
+        <button type="button" class="btn btn-sm" data-imprimir="${escapar(p.id)}">Imprimir</button>
+        <button type="button" class="btn btn-sm btn-peligro" data-borrar="${escapar(p.id)}" data-num="${p.numero}" aria-label="Eliminar proforma ${numeroProforma(p.numero)}">Eliminar</button>
+      </td>
+    </tr>`,
+    )
+    .join('');
+  mensaje(msg, data.length ? `${data.length} proforma(s)${data.length === 100 ? ' (las 100 más recientes)' : ''}.` : 'No hay proformas que coincidan.');
+}
+
+async function traerProforma(id) {
+  const { data, error } = await db.from('proformas').select('*').eq('id', id).single();
+  if (error) throw error;
+  return data;
+}
+
+async function usarComoBase(id) {
+  try {
+    const p = await traerProforma(id);
+    cargarEnFormulario(
+      desdeDB(p, {
+        id: null,
+        numero: null,
+        basada_en: p.id,
+        basada_en_numero: p.numero,
+        fecha: hoyISO(),
+      }),
+    );
+    irATab('editor');
+    mensaje($('#editor-msg'), `Copia de la N.° ${numeroProforma(p.numero)} lista para editar.`, 'ok');
+    campos.trabajo.focus();
+  } catch (err) {
+    alert(`No se pudo abrir: ${err.message}`);
+  }
+}
+
+async function abrirProforma(id, imprimir = false) {
+  try {
+    const p = await traerProforma(id);
+    cargarEnFormulario(desdeDB(p));
+    irATab('editor');
+    mensaje($('#editor-msg'), '');
+    if (imprimir) requestAnimationFrame(() => setTimeout(() => window.print(), 150));
+  } catch (err) {
+    alert(`No se pudo abrir: ${err.message}`);
+  }
+}
+
+$('#tbody-historial').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.base) return usarComoBase(b.dataset.base);
+  if (b.dataset.abrir) return abrirProforma(b.dataset.abrir);
+  if (b.dataset.imprimir) return abrirProforma(b.dataset.imprimir, true);
+  if (b.dataset.borrar) {
+    if (!confirm(`¿Eliminar la proforma N.° ${numeroProforma(b.dataset.num)}? No se puede deshacer.`)) return;
+    const { error } = await db.from('proformas').delete().eq('id', b.dataset.borrar);
+    if (error) return mensaje($('#historial-msg'), `No se pudo eliminar: ${error.message}`, 'error');
+    if (actual.id === b.dataset.borrar) cargarEnFormulario(proformaVacia());
+    cargarHistorial();
+  }
+});
+$('#buscar-historial').addEventListener('input', debounce(cargarHistorial, 300));
+$('#form-buscar-historial').addEventListener('submit', (e) => {
+  e.preventDefault();
+  cargarHistorial();
+});
+
+/* =========================================================
+   Clientes (pestaña)
+   ========================================================= */
+let clientesCache = [];
+
+async function cargarClientes() {
+  const msg = $('#clientes-msg');
+  mensaje(msg, 'Cargando…');
+  try {
+    clientesCache = await buscarClientes($('#buscar-clientes').value, 200);
+  } catch (err) {
+    return mensaje(msg, `No se pudo cargar: ${err.message}`, 'error');
+  }
+  $('#tbody-clientes').innerHTML = clientesCache
+    .map(
+      (c) => `<tr>
+      <td><strong>${escapar(c.nombre)}</strong></td>
+      <td>${escapar(c.documento ?? '')}</td>
+      <td>${escapar(c.telefono ?? '')}</td>
+      <td>${escapar(c.direccion ?? '')}</td>
+      <td class="acc">
+        <button type="button" class="btn btn-sm btn-primary" data-proforma="${escapar(c.id)}">Nueva proforma</button>
+        <button type="button" class="btn btn-sm" data-historial="${escapar(c.documento || c.nombre)}">Sus proformas</button>
+        <button type="button" class="btn btn-sm" data-editar="${escapar(c.id)}">Editar</button>
+        <button type="button" class="btn btn-sm btn-peligro" data-borrar="${escapar(c.id)}" aria-label="Eliminar a ${escapar(c.nombre)}">Eliminar</button>
+      </td>
+    </tr>`,
+    )
+    .join('');
+  mensaje(msg, clientesCache.length ? `${clientesCache.length} cliente(s).` : 'No hay clientes que coincidan.');
+}
+
+const dlg = $('#dlg-cliente');
+const formCli = $('#form-cliente');
+let clienteEditando = null;
+
+function abrirDialogoCliente(c = null) {
+  clienteEditando = c;
+  $('#dlg-cliente-titulo').textContent = c ? 'Editar cliente' : 'Registrar cliente';
+  for (const k of ['nombre', 'documento', 'telefono', 'direccion', 'email', 'notas']) formCli.elements[k].value = c?.[k] ?? '';
+  mensaje($('#dlg-cliente-msg'), '');
+  dlg.showModal();
+}
+
+$('#btn-nuevo-cliente').addEventListener('click', () => abrirDialogoCliente());
+$('#btn-cerrar-cliente').addEventListener('click', () => dlg.close());
+
+formCli.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const docEl = formCli.elements.documento;
+  docEl.setCustomValidity('');
+  if (docEl.value.trim() && !/^\d{8}$|^\d{11}$/.test(docEl.value.trim())) docEl.setCustomValidity('El DNI tiene 8 dígitos y el RUC 11.');
+  if (!formCli.reportValidity()) return;
+  const datos = Object.fromEntries(
+    ['nombre', 'documento', 'telefono', 'direccion', 'email', 'notas'].map((k) => [k, textoNull(formCli.elements[k].value)]),
+  );
+  const res = clienteEditando
+    ? await db.from('clientes').update(datos).eq('id', clienteEditando.id)
+    : await db.from('clientes').insert(datos);
+  if (res.error) {
+    const dup = res.error.code === '23505';
+    return mensaje($('#dlg-cliente-msg'), dup ? 'Ya existe otro cliente con ese DNI/RUC.' : `No se pudo guardar: ${res.error.message}`, 'error');
+  }
+  dlg.close();
+  cargarClientes();
+});
+
+$('#tbody-clientes').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const c = clientesCache.find((x) => x.id === (b.dataset.editar || b.dataset.proforma || b.dataset.borrar));
+  if (b.dataset.editar) return abrirDialogoCliente(c);
+  if (b.dataset.proforma) {
+    cargarEnFormulario(proformaVacia());
+    seleccionarCliente(c);
+    irATab('editor');
+    return;
+  }
+  if (b.dataset.historial) {
+    $('#buscar-historial').value = b.dataset.historial;
+    irATab('historial');
+    return;
+  }
+  if (b.dataset.borrar) {
+    if (!confirm(`¿Eliminar a ${c.nombre}? Sus proformas se conservan.`)) return;
+    const { error } = await db.from('clientes').delete().eq('id', c.id);
+    if (error) return mensaje($('#clientes-msg'), `No se pudo eliminar: ${error.message}`, 'error');
+    cargarClientes();
+  }
+});
+$('#buscar-clientes').addEventListener('input', debounce(cargarClientes, 300));
+$('#form-buscar-clientes').addEventListener('submit', (e) => {
+  e.preventDefault();
+  cargarClientes();
+});
+
+/* =========================================================
+   Pestañas
+   ========================================================= */
+function irATab(nombre) {
+  for (const t of $$('.tab')) {
+    if (t.dataset.tab === nombre) t.setAttribute('aria-current', 'page');
+    else t.removeAttribute('aria-current');
+  }
+  for (const p of $$('.tab-panel')) p.hidden = p.id !== `tab-${nombre}`;
+  if (nombre === 'historial') cargarHistorial();
+  if (nombre === 'clientes') cargarClientes();
+}
+for (const t of $$('.tab')) t.addEventListener('click', () => irATab(t.dataset.tab));
+
+/* =========================================================
+   Sesión
+   ========================================================= */
+function mostrar(vista) {
+  for (const id of ['vista-login', 'vista-config', 'vista-app']) $(`#${id}`).hidden = id !== vista;
+}
+
+async function iniciarApp() {
+  mostrar('vista-app');
+  const borrador = leerBorrador();
+  cargarEnFormulario(borrador ? { ...proformaVacia(), ...borrador } : proformaVacia());
+  // Comprobar que el usuario tiene permiso (RLS devuelve vacío o error si no)
+  const { error } = await db.from('clientes').select('id', { head: true, count: 'exact' });
+  if (error) mensaje($('#editor-msg'), `Sin acceso a la base de datos: ${error.message}`, 'error');
+}
+
+$('#form-login').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget;
+  if (!f.reportValidity()) return;
+  const msg = $('#login-msg');
+  mensaje(msg, 'Entrando…');
+  const { error } = await db.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+  if (error) return mensaje(msg, 'Correo o contraseña incorrectos.', 'error');
+  mensaje(msg, '');
+});
+
+$('#btn-registrarse').addEventListener('click', async () => {
+  const f = $('#form-login');
+  if (!f.reportValidity()) return;
+  const msg = $('#login-msg');
+  const { data, error } = await db.auth.signUp({
+    email: f.email.value.trim(),
+    password: f.password.value,
+    options: { emailRedirectTo: location.origin + location.pathname },
+  });
+  if (error) return mensaje(msg, `No se pudo crear la cuenta: ${error.message}`, 'error');
+  mensaje(
+    msg,
+    data.session ? 'Cuenta creada.' : 'Cuenta creada. Revisa tu correo para confirmarla y luego inicia sesión.',
+    'ok',
+  );
+});
+
+$('#btn-salir').addEventListener('click', () => db.auth.signOut());
+
+async function arrancar() {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    mostrar('vista-config');
+    return;
+  }
+  db = createClient(SUPABASE_URL, SUPABASE_KEY);
+  let enApp = false;
+  db.auth.onAuthStateChange((_evento, sesion) => {
+    if (sesion && !enApp) {
+      enApp = true;
+      // fuera del callback para no bloquear el cliente de auth
+      setTimeout(iniciarApp, 0);
+    } else if (!sesion) {
+      enApp = false;
+      mostrar('vista-login');
+    }
+  });
+}
+
+arrancar();
