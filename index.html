@@ -169,6 +169,7 @@
         <button type="submit" class="btn btn-primary" id="btn-guardar-imprimir" data-imprimir>Guardar e imprimir</button>
         <button type="submit" class="btn" id="btn-guardar">Solo guardar</button>
         <button type="button" class="btn btn-primary" id="btn-imprimir" hidden>Imprimir</button>
+        <button type="button" class="btn btn-wpp" id="btn-whatsapp">WhatsApp</button>
         <span class="atajos">Ctrl+S guarda · Ctrl+P imprime</span>
         <p id="editor-msg" class="msg" role="status" aria-live="polite"></p>
       </div>
@@ -224,6 +225,29 @@
     </div>
   </section>
 </div>
+
+<!-- ============ Diálogo WhatsApp ============ -->
+<dialog id="dlg-wpp" aria-labelledby="dlg-wpp-titulo">
+  <form id="form-wpp" method="dialog" novalidate>
+    <h2 id="dlg-wpp-titulo">Enviar por WhatsApp</h2>
+    <p class="mini-ayuda">Revisa que la proforma esté conforme antes de enviarla.</p>
+    <div class="field">
+      <label for="wpp-numero">Número de WhatsApp, con código de país <span aria-hidden="true">*</span></label>
+      <input id="wpp-numero" type="tel" inputmode="tel" autocomplete="off" required placeholder="51 947 959 199" enterkeyhint="send">
+    </div>
+    <div class="field">
+      <label for="wpp-mensaje">Mensaje</label>
+      <textarea id="wpp-mensaje" rows="9"></textarea>
+    </div>
+    <p id="wpp-estado" class="msg" role="status" aria-live="polite"></p>
+    <p id="wpp-nota" class="mini-ayuda" hidden>En la computadora WhatsApp no deja adjuntar el archivo automáticamente: se descarga el PDF y se abre el chat con el mensaje. Ahí solo adjúntalo con el clip 📎.</p>
+    <div class="acciones">
+      <button type="submit" class="btn btn-wpp" id="btn-wpp-enviar">Enviar PDF por WhatsApp</button>
+      <button type="button" class="btn" id="btn-wpp-descargar">Descargar PDF</button>
+      <button type="button" class="btn btn-ghost" id="btn-wpp-cerrar">Cerrar</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- ============ Diálogo cliente ============ -->
 <dialog id="dlg-cliente" aria-labelledby="dlg-cliente-titulo">

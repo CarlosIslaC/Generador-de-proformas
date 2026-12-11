@@ -61,6 +61,8 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--
 .btn-primary:hover { background: #2a2c30; }
 .btn-ghost { border-color: transparent; background: transparent; }
 .btn-ghost:hover { background: #ebeae6; }
+.btn-wpp { background: #1fa855; border-color: #1fa855; color: #fff; }
+.btn-wpp:hover { background: #25c464; }
 .btn-link { border: 0; background: none; color: var(--dorado-osc); text-decoration: underline; min-height: 0; padding: 6px; }
 .btn-sm { padding: 6px 10px; min-height: 36px; font-size: 0.9rem; }
 .btn-peligro { color: var(--error); border-color: transparent; background: transparent; }

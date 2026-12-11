@@ -38,7 +38,10 @@ const formatoMonto = (n) =>
   new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n) || 0);
 
 function leerMonto(txt) {
-  const limpio = String(txt ?? '').replace(/[^\d.,-]/g, '').replace(/,/g, '');
+  let limpio = String(txt ?? '').replace(/[^\d.,-]/g, '');
+  // "8000,50" o "8.000,50" (coma decimal) → 8000.50 ; "8,000.50" → 8000.50
+  if (/,\d{1,2}$/.test(limpio)) limpio = limpio.replace(/\./g, '').replace(',', '.');
+  else limpio = limpio.replace(/,/g, '');
   const n = Number.parseFloat(limpio);
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
 }
@@ -368,7 +371,7 @@ $('#btn-nueva').addEventListener('click', () => {
 
 // Atajos: Ctrl+S guarda, Ctrl+P guarda (si hace falta) e imprime
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || $('#tab-editor').hidden || $('#vista-app').hidden || dlg.open) return;
+  if (!(e.ctrlKey || e.metaKey) || $('#tab-editor').hidden || $('#vista-app').hidden || dlg.open || dlgWpp.open) return;
   const tecla = e.key.toLowerCase();
   if (tecla === 's') {
     e.preventDefault();
@@ -603,9 +606,10 @@ async function asegurarCliente() {
   };
 
   if (actual.cliente_id) {
-    const { error } = await db.from('clientes').update(datos).eq('id', actual.cliente_id);
+    const { data, error } = await db.from('clientes').update(datos).eq('id', actual.cliente_id).select('id');
     if (error) throw error;
-    return actual.cliente_id;
+    if (data?.length) return actual.cliente_id;
+    actual.cliente_id = null; // el cliente fue borrado: se vuelve a registrar
   }
 
   if (datos.documento) {
@@ -659,9 +663,13 @@ for (const el of Object.values(campos)) {
   });
 }
 
+let wppPendiente = false;
+
 $('#form-proforma').addEventListener('submit', async (e) => {
   e.preventDefault();
   const yImprimir = e.submitter?.dataset.imprimir !== undefined;
+  const yWhatsapp = wppPendiente;
+  wppPendiente = false;
   leerFormulario();
   if (!validar()) return;
 
@@ -672,21 +680,23 @@ $('#form-proforma').addEventListener('submit', async (e) => {
 
   try {
     const clienteId = await asegurarCliente();
+    const total = leerMonto(actual.total);
     const registro = {
-      cliente_id: clienteId,
-      cliente_nombre: actual.cliente_nombre.trim(),
+      cliente_id: clienteId || null,
+      cliente_nombre: String(actual.cliente_nombre ?? '').trim(),
       cliente_documento: textoNull(actual.cliente_documento),
       cliente_telefono: textoNull(actual.cliente_telefono),
       cliente_direccion: textoNull(actual.cliente_direccion),
-      fecha: actual.fecha,
-      trabajo: actual.trabajo.trim(),
+      fecha: actual.fecha || hoyISO(),
+      trabajo: String(actual.trabajo ?? '').trim(),
       area: textoNull(actual.area),
-      items: actual.items
-        .map((it) => ({ titulo: it.titulo.trim(), descripcion: it.descripcion.trim() }))
+      items: (actual.items ?? [])
+        .map((it) => ({ titulo: String(it?.titulo ?? '').trim(), descripcion: String(it?.descripcion ?? '').trim() }))
         .filter((it) => it.titulo || it.descripcion),
-      total: leerMonto(actual.total),
+      total: Number.isFinite(total) ? total : 0,
       nota_total: textoNull(actual.nota_total),
     };
+    if (!registro.cliente_nombre || !registro.trabajo) throw new Error('Falta el nombre del cliente o el trabajo.');
 
     // Siempre se crea una proforma nueva: las guardadas no se modifican.
     registro.basada_en = actual.id || actual.basada_en || null;
@@ -695,14 +705,36 @@ $('#form-proforma').addEventListener('submit', async (e) => {
     mensaje(msg, `Proforma N.° ${numeroProforma(guardada.numero)} guardada.`, 'ok');
     cargarEnFormulario(desdeDB(guardada));
     if (yImprimir) imprimir();
+    if (yWhatsapp) abrirWhatsapp();
   } catch (err) {
     console.error(err);
-    const dup = err.code === '23505';
-    mensaje(msg, dup ? 'Ya existe otro cliente con ese DNI/RUC.' : `No se pudo guardar: ${err.message}`, 'error');
+    mensaje(msg, `No se pudo guardar: ${explicarError(err)}`, 'error');
   } finally {
     botones.forEach((b) => (b.disabled = false));
   }
 });
+
+const NOMBRES_CAMPO = {
+  nombre: 'nombre del cliente',
+  cliente_nombre: 'nombre del cliente',
+  trabajo: 'trabajo',
+  fecha: 'fecha',
+  total: 'total',
+  items: 'ítems',
+};
+// Traduce los errores de la base de datos a algo entendible
+function explicarError(err) {
+  const texto = `${err?.message ?? err}`;
+  if (err?.code === '23505') return 'ya existe otro cliente con ese DNI/RUC.';
+  if (err?.code === '23502' || /null value/i.test(texto)) {
+    const col = /column "([^"]+)"/.exec(texto)?.[1];
+    return `falta el dato "${NOMBRES_CAMPO[col] ?? col ?? 'obligatorio'}". Revísalo y vuelve a guardar. (${texto})`;
+  }
+  if (err?.code === '23503') return 'el cliente elegido ya no existe. Vuelve a buscarlo o regístralo.';
+  if (/Failed to fetch|NetworkError/i.test(texto)) return 'no hay conexión a internet. Revisa la conexión y vuelve a intentar.';
+  if (/JWT|session|401/i.test(texto)) return 'la sesión venció. Sal y vuelve a iniciar sesión.';
+  return texto;
+}
 
 function desdeDB(p, extra = {}) {
   return {
@@ -722,6 +754,169 @@ function imprimir() {
   requestAnimationFrame(() => setTimeout(() => window.print(), 50));
 }
 $('#btn-imprimir').addEventListener('click', imprimir);
+
+/* ---------- WhatsApp (PDF) ---------- */
+const dlgWpp = $('#dlg-wpp');
+let pdfBlob = null;
+let pdfPromesa = null;
+
+function puedeCompartirArchivos() {
+  try {
+    const f = new File([new Blob(['x'], { type: 'application/pdf' })], 'x.pdf', { type: 'application/pdf' });
+    return Boolean(navigator.canShare && navigator.share && navigator.canShare({ files: [f] }));
+  } catch {
+    return false;
+  }
+}
+
+function nombreArchivoPdf() {
+  const cliente = (actual.cliente_nombre || 'cliente').replace(/[\\/:*?"<>|]/g, '').trim() || 'cliente';
+  return `Proforma ${numeroProforma(actual.numero)} - ${cliente}.pdf`;
+}
+
+function numeroWhatsapp(tel) {
+  let d = String(tel ?? '').replace(/\D/g, '');
+  if (/^9\d{8}$/.test(d)) d = `51${d}`; // celular peruano sin código de país
+  return d;
+}
+
+function mensajeWhatsapp() {
+  const lineas = [
+    `Buen día ${actual.cliente_nombre || ''},`,
+    '',
+    `Le envío la proforma N.° ${numeroProforma(actual.numero)} de ${EMPRESA.nombre.toUpperCase()}:`,
+    '',
+    `• Trabajo: ${actual.trabajo || ''}`,
+    actual.area ? `• Área: ${actual.area}` : null,
+    `• Inversión total: S/ ${formatoMonto(leerMonto(actual.total))}`,
+    `• Fecha: ${fechaLarga(actual.fecha)}`,
+    '',
+    'Adjunto el detalle en PDF. Cualquier consulta quedo atento.',
+    EMPRESA.celular,
+  ];
+  return lineas.filter((l) => l !== null).join('\n');
+}
+
+async function construirPdf() {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/+esm'),
+    import('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/+esm'),
+  ]);
+  renderPreview();
+  const ANCHO = 794; // 210 mm a 96 dpi
+  const ALTO = 1123; // 297 mm a 96 dpi
+  const jaula = document.createElement('div');
+  jaula.style.cssText = `position:fixed;left:-10000px;top:0;width:${ANCHO}px;background:#fff;z-index:-1`;
+  const hoja = $('#preview .hoja').cloneNode(true);
+  hoja.style.width = `${ANCHO}px`;
+  hoja.style.minHeight = `${ALTO}px`;
+  hoja.style.boxShadow = 'none';
+  jaula.append(hoja);
+  document.body.append(jaula);
+  try {
+    if (document.fonts?.ready) await document.fonts.ready;
+    await Promise.all([...hoja.querySelectorAll('img')].map((img) => (img.complete ? null : img.decode().catch(() => null))));
+    hoja.style.height = `${Math.ceil(hoja.scrollHeight / ALTO) * ALTO}px`;
+    const lienzo = await html2canvas(hoja, { scale: 2, backgroundColor: '#ffffff', useCORS: true, windowWidth: ANCHO });
+    const pdf = new jsPDF({ unit: 'pt', format: 'a4', orientation: 'portrait' });
+    const anchoPag = pdf.internal.pageSize.getWidth();
+    const altoPag = pdf.internal.pageSize.getHeight();
+    const altoImg = (lienzo.height * anchoPag) / lienzo.width;
+    const datos = lienzo.toDataURL('image/jpeg', 0.92);
+    let restante = altoImg;
+    let y = 0;
+    while (restante > 20) {
+      pdf.addImage(datos, 'JPEG', 0, y, anchoPag, altoImg);
+      restante -= altoPag;
+      if (restante > 20) {
+        y -= altoPag;
+        pdf.addPage();
+      }
+    }
+    return pdf.output('blob');
+  } finally {
+    jaula.remove();
+  }
+}
+
+// El PDF se prepara al abrir el diálogo, para que "Enviar" pueda compartirlo
+// dentro del mismo toque del usuario (el celular lo exige).
+function prepararPdf() {
+  const estado = $('#wpp-estado');
+  pdfBlob = null;
+  mensaje(estado, 'Preparando el PDF…');
+  pdfPromesa = construirPdf()
+    .then((blob) => {
+      pdfBlob = blob;
+      mensaje(estado, 'PDF listo para enviar.', 'ok');
+      return blob;
+    })
+    .catch((err) => {
+      console.error(err);
+      mensaje(estado, `No se pudo generar el PDF: ${explicarError(err)}`, 'error');
+      return null;
+    });
+  return pdfPromesa;
+}
+
+function abrirWhatsapp() {
+  $('#wpp-numero').value = numeroWhatsapp(actual.cliente_telefono);
+  $('#wpp-numero').setCustomValidity('');
+  $('#wpp-mensaje').value = mensajeWhatsapp();
+  $('#wpp-nota').hidden = puedeCompartirArchivos();
+  dlgWpp.showModal();
+  if (!$('#wpp-numero').value) $('#wpp-numero').focus();
+  else $('#btn-wpp-enviar').focus();
+  prepararPdf();
+}
+
+function descargarPdf() {
+  if (!pdfBlob) return false;
+  const url = URL.createObjectURL(pdfBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombreArchivoPdf();
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return true;
+}
+
+$('#btn-whatsapp').addEventListener('click', () => {
+  if (modificado) {
+    // primero se guarda (sale con su número) y luego se abre el envío
+    wppPendiente = true;
+    $('#form-proforma').requestSubmit($('#btn-guardar'));
+  } else {
+    abrirWhatsapp();
+  }
+});
+
+$('#form-wpp').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const inputNum = $('#wpp-numero');
+  const num = numeroWhatsapp(inputNum.value);
+  inputNum.setCustomValidity(num.length < 10 ? 'Escribe el número con código de país, ej.: 51947959199' : '');
+  if (!inputNum.reportValidity()) return;
+  if (!pdfBlob) {
+    mensaje($('#wpp-estado'), 'El PDF todavía se está preparando. Espera un segundo y vuelve a pulsar.', 'error');
+    return;
+  }
+  const texto = $('#wpp-mensaje').value;
+  const archivo = new File([pdfBlob], nombreArchivoPdf(), { type: 'application/pdf' });
+  if (navigator.canShare?.({ files: [archivo] })) {
+    navigator.share({ files: [archivo], title: 'Proforma', text: texto }).catch(() => {});
+    return;
+  }
+  descargarPdf();
+  window.open(`https://wa.me/${num}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+  mensaje($('#wpp-estado'), 'PDF descargado. En el chat que se abrió, adjúntalo con el clip 📎 y envía.', 'ok');
+});
+$('#wpp-numero').addEventListener('input', (e) => e.target.setCustomValidity(''));
+$('#btn-wpp-descargar').addEventListener('click', async () => {
+  if (!pdfBlob) await pdfPromesa;
+  descargarPdf();
+});
+$('#btn-wpp-cerrar').addEventListener('click', () => dlgWpp.close());
 
 /* =========================================================
    Historial
@@ -754,6 +949,7 @@ async function cargarHistorial() {
         <button type="button" class="btn btn-sm btn-primary" data-plantilla="${escapar(p.id)}">Usar como plantilla</button>
         <button type="button" class="btn btn-sm" data-abrir="${escapar(p.id)}">Ver</button>
         <button type="button" class="btn btn-sm" data-imprimir="${escapar(p.id)}">Imprimir</button>
+        <button type="button" class="btn btn-sm btn-wpp" data-wpp="${escapar(p.id)}">WhatsApp</button>
         <button type="button" class="btn btn-sm btn-peligro" data-borrar="${escapar(p.id)}" data-num="${p.numero}" aria-label="Eliminar proforma ${numeroProforma(p.numero)}">Eliminar</button>
       </td>
     </tr>`,
@@ -816,6 +1012,10 @@ $('#tbody-historial').addEventListener('click', async (e) => {
   if (b.dataset.plantilla) return usarComoPlantilla(b.dataset.plantilla);
   if (b.dataset.abrir) return abrirProforma(b.dataset.abrir);
   if (b.dataset.imprimir) return abrirProforma(b.dataset.imprimir, true);
+  if (b.dataset.wpp) {
+    await abrirProforma(b.dataset.wpp);
+    return abrirWhatsapp();
+  }
   if (b.dataset.borrar) {
     if (!confirm(`¿Eliminar la proforma N.° ${numeroProforma(b.dataset.num)}? No se puede deshacer.`)) return;
     const { error } = await db.from('proformas').delete().eq('id', b.dataset.borrar);
@@ -841,7 +1041,7 @@ async function cargarClientes() {
   try {
     clientesCache = await buscarClientes($('#buscar-clientes').value, 200);
   } catch (err) {
-    return mensaje(msg, `No se pudo cargar: ${err.message}`, 'error');
+    return mensaje(msg, `No se pudo cargar: ${explicarError(err)}`, 'error');
   }
   $('#tbody-clientes').innerHTML = clientesCache
     .map(
