@@ -122,6 +122,21 @@ legend {
 }
 
 /* Buscador de cliente */
+.buscador-fila { display: flex; gap: 8px; }
+.buscador-fila input { flex: 1; min-width: 0; }
+.buscador-fila .btn { white-space: nowrap; }
+
+/* Historial del cliente dentro del editor */
+.mini-historial {
+  margin: 6px 0 12px; padding: 12px 14px; border: 1px solid var(--linea);
+  border-left: 4px solid var(--dorado); border-radius: 6px; background: #fbfaf7;
+}
+.mini-historial-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mini-historial .subhead { margin: 0; }
+.mini-ayuda { font-size: 0.85rem; color: var(--gris-sub); margin: 6px 0 10px; }
+.mini-historial .lista-mini { max-height: 300px; overflow: auto; margin: 0; }
+.lista-mini .items-resumen { display: block; font-size: 0.8rem; color: var(--gris-sub); }
+.lista-mini .acc-mini { display: flex; flex-direction: column; gap: 4px; }
 .buscador { position: relative; }
 .resultados {
   position: absolute; top: 100%; left: 0; right: 0; z-index: 5;

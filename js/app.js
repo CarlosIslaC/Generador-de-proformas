@@ -128,19 +128,16 @@ function leerFormulario() {
 function pintarEstadoEditor() {
   const titulo = $('#editor-titulo');
   const estado = $('#editor-estado');
-  const btnAct = $('#btn-actualizar');
   if (actual.id) {
     titulo.textContent = `Proforma N.° ${numeroProforma(actual.numero)}`;
     estado.hidden = false;
     estado.textContent =
-      'Estás viendo una proforma guardada. "Guardar como nueva" crea otra con un número nuevo; "Guardar cambios en esta" corrige la misma.';
-    btnAct.hidden = false;
+      'Estás viendo una proforma guardada. Puedes reimprimirla. Si cambias algo y guardas, se crea una proforma nueva; esta no se modifica.';
   } else {
     titulo.textContent = 'Nueva proforma';
-    btnAct.hidden = true;
     if (actual.basada_en) {
       estado.hidden = false;
-      estado.textContent = `Basada en la proforma N.° ${numeroProforma(actual.basada_en_numero)}. Edita lo que necesites y guárdala: tendrá un número nuevo.`;
+      estado.textContent = `Usando como plantilla la proforma N.° ${numeroProforma(actual.basada_en_numero)}. Edita lo que necesites y guárdala: tendrá un número nuevo y la original no cambia.`;
     } else {
       estado.hidden = true;
     }
@@ -377,7 +374,7 @@ const alBuscarCliente = debounce(async () => {
   try {
     const clientes = await buscarClientes(q);
     if (!clientes.length) {
-      listaRes.innerHTML = '<li><button type="button" data-nuevo>No está registrado. Llena sus datos abajo y se guardará con la proforma.</button></li>';
+      listaRes.innerHTML = '<li><button type="button" data-nuevo><strong>No está registrado: registrarlo ahora</strong><small>También puedes llenar sus datos abajo y se registra al guardar la proforma.</small></button></li>';
     } else {
       listaRes.innerHTML = clientes
         .map(
@@ -419,16 +416,7 @@ listaRes.addEventListener('click', (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
   if (btn.dataset.nuevo !== undefined) {
-    leerFormulario();
-    actual.cliente_id = null;
-    const q = inputBuscar.value.trim();
-    if (/^\d{8,11}$/.test(q)) campos.cliente_documento.value = q;
-    else campos.cliente_nombre.value = q;
-    cerrarResultados();
-    inputBuscar.value = '';
-    pintarClienteVinculado();
-    renderPreview();
-    campos.cliente_nombre.focus();
+    $('#btn-registrar-cliente').click();
     return;
   }
   const c = listaRes._clientes?.find((x) => x.id === btn.dataset.id);
@@ -446,6 +434,7 @@ function seleccionarCliente(c) {
   campos.cliente_telefono.value = c.telefono ?? '';
   campos.cliente_direccion.value = c.direccion ?? '';
   inputBuscar.value = '';
+  $('#buscar-plantilla').value = '';
   cerrarResultados();
   pintarClienteVinculado();
   renderPreview();
@@ -482,37 +471,86 @@ campos.cliente_documento.addEventListener('change', async () => {
   }
 });
 
+const COLUMNAS_LISTA = 'id, numero, fecha, cliente_nombre, cliente_id, trabajo, area, total, items';
+
+function resumenItems(items) {
+  const titulos = (Array.isArray(items) ? items : []).map((it) => it.titulo).filter(Boolean);
+  return titulos.length ? titulos.join(' · ') : '';
+}
+
 async function cargarPreviasCliente() {
   const box = $('#previas-cliente');
   if (!db || !actual.cliente_id) {
     box.hidden = true;
     return;
   }
-  const { data, error } = await db
-    .from('proformas')
-    .select('id, numero, fecha, trabajo, total')
-    .eq('cliente_id', actual.cliente_id)
-    .order('numero', { ascending: false })
-    .limit(10);
-  const otras = (data ?? []).filter((p) => p.id !== actual.id);
-  if (error || !otras.length) {
-    box.hidden = true;
+  box.hidden = false;
+  const q = limpiarBusqueda($('#buscar-plantilla').value);
+  let consulta = db.from('proformas').select(COLUMNAS_LISTA).order('numero', { ascending: false });
+  if (q) {
+    consulta = consulta.or(`trabajo.ilike.%${q}%,cliente_nombre.ilike.%${q}%`).limit(20);
+  } else {
+    consulta = consulta.eq('cliente_id', actual.cliente_id).limit(20);
+  }
+  const { data, error } = await consulta;
+  const lista = (data ?? []).filter((p) => p.id !== actual.id);
+  const vacio = $('#previas-vacio');
+  $('#previas-titulo').textContent = q ? 'Plantillas encontradas' : `Historial de ${actual.cliente_nombre || 'este cliente'}`;
+  if (error) {
+    $('#lista-previas').innerHTML = '';
+    vacio.hidden = false;
+    vacio.textContent = `No se pudo cargar el historial: ${error.message}`;
     return;
   }
-  $('#lista-previas').innerHTML = otras
+  vacio.hidden = lista.length > 0;
+  vacio.textContent = q
+    ? 'Ninguna proforma coincide. Usa + Proforma nueva.'
+    : 'Este cliente todavía no tiene proformas. Busca una plantilla arriba o usa + Proforma nueva.';
+  $('#lista-previas').innerHTML = lista
     .map(
       (p) => `<li>
-        <div class="info"><strong>N.° ${numeroProforma(p.numero)}</strong> · ${escapar(p.trabajo)}<br>
-          <span>${fechaCorta(p.fecha)} · S/ ${formatoMonto(p.total)}</span></div>
-        <button type="button" class="btn btn-sm" data-base="${escapar(p.id)}">Usar como base</button>
+        <div class="info"><strong>N.° ${numeroProforma(p.numero)}</strong> · ${escapar(p.trabajo)}${p.area ? ` · ${escapar(p.area)}` : ''}<br>
+          <span>${fechaCorta(p.fecha)} · S/ ${formatoMonto(p.total)}${q && p.cliente_id !== actual.cliente_id ? ` · ${escapar(p.cliente_nombre)}` : ''}</span>
+          ${resumenItems(p.items) ? `<span class="items-resumen">${escapar(resumenItems(p.items))}</span>` : ''}</div>
+        <div class="acc-mini">
+          <button type="button" class="btn btn-sm btn-primary" data-plantilla="${escapar(p.id)}">Usar como plantilla</button>
+        </div>
       </li>`,
     )
     .join('');
-  box.hidden = false;
 }
 $('#lista-previas').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-base]');
-  if (btn) usarComoBase(btn.dataset.base);
+  const btn = e.target.closest('[data-plantilla]');
+  if (btn) usarComoPlantilla(btn.dataset.plantilla, { mantenerCliente: true });
+});
+$('#buscar-plantilla').addEventListener('input', debounce(cargarPreviasCliente, 300));
+$('#buscar-plantilla').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
+});
+
+// Proforma nueva en blanco para el cliente ya elegido
+$('#btn-proforma-nueva-cliente').addEventListener('click', () => {
+  leerFormulario();
+  const cliente = {
+    cliente_id: actual.cliente_id,
+    cliente_nombre: actual.cliente_nombre,
+    cliente_documento: actual.cliente_documento,
+    cliente_telefono: actual.cliente_telefono,
+    cliente_direccion: actual.cliente_direccion,
+  };
+  cargarEnFormulario({ ...proformaVacia(), ...cliente });
+  mensaje($('#editor-msg'), 'Proforma nueva en blanco para este cliente.', 'ok');
+  campos.trabajo.focus();
+});
+
+// Registrar cliente desde el editor
+$('#btn-registrar-cliente').addEventListener('click', () => {
+  const q = inputBuscar.value.trim();
+  cerrarResultados();
+  abrirDialogoCliente(null, {
+    desdeEditor: true,
+    inicial: /^\d{8,11}$/.test(q) ? { documento: q } : { nombre: q },
+  });
 });
 
 /* =========================================================
@@ -585,7 +623,6 @@ for (const el of Object.values(campos)) {
 
 $('#form-proforma').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const accion = e.submitter?.dataset.accion ?? 'nueva';
   leerFormulario();
   if (!validar()) return;
 
@@ -612,19 +649,11 @@ $('#form-proforma').addEventListener('submit', async (e) => {
       nota_total: textoNull(actual.nota_total),
     };
 
-    let guardada;
-    if (accion === 'actualizar' && actual.id) {
-      const { data, error } = await db.from('proformas').update(registro).eq('id', actual.id).select().single();
-      if (error) throw error;
-      guardada = data;
-      mensaje(msg, `Cambios guardados en la proforma N.° ${numeroProforma(data.numero)}.`, 'ok');
-    } else {
-      registro.basada_en = actual.id ?? actual.basada_en ?? null;
-      const { data, error } = await db.from('proformas').insert(registro).select().single();
-      if (error) throw error;
-      guardada = data;
-      mensaje(msg, `Proforma N.° ${numeroProforma(data.numero)} guardada. Ya puedes imprimirla.`, 'ok');
-    }
+    // Siempre se crea una proforma nueva: las guardadas no se modifican.
+    registro.basada_en = actual.id || actual.basada_en || null;
+    const { data: guardada, error } = await db.from('proformas').insert(registro).select().single();
+    if (error) throw error;
+    mensaje(msg, `Proforma N.° ${numeroProforma(guardada.numero)} guardada. Ya puedes imprimirla.`, 'ok');
     cargarEnFormulario(desdeDB(guardada));
   } catch (err) {
     console.error(err);
@@ -684,8 +713,8 @@ async function cargarHistorial() {
       <td>${escapar(p.trabajo)}</td>
       <td class="num">S/ ${formatoMonto(p.total)}</td>
       <td class="acc">
-        <button type="button" class="btn btn-sm btn-primary" data-base="${escapar(p.id)}">Usar como base</button>
-        <button type="button" class="btn btn-sm" data-abrir="${escapar(p.id)}">Abrir</button>
+        <button type="button" class="btn btn-sm btn-primary" data-plantilla="${escapar(p.id)}">Usar como plantilla</button>
+        <button type="button" class="btn btn-sm" data-abrir="${escapar(p.id)}">Ver</button>
         <button type="button" class="btn btn-sm" data-imprimir="${escapar(p.id)}">Imprimir</button>
         <button type="button" class="btn btn-sm btn-peligro" data-borrar="${escapar(p.id)}" data-num="${p.numero}" aria-label="Eliminar proforma ${numeroProforma(p.numero)}">Eliminar</button>
       </td>
@@ -701,20 +730,30 @@ async function traerProforma(id) {
   return data;
 }
 
-async function usarComoBase(id) {
+async function usarComoPlantilla(id, { mantenerCliente = false } = {}) {
   try {
     const p = await traerProforma(id);
-    cargarEnFormulario(
-      desdeDB(p, {
-        id: null,
-        numero: null,
-        basada_en: p.id,
-        basada_en_numero: p.numero,
-        fecha: hoyISO(),
-      }),
-    );
+    leerFormulario();
+    const extra = {
+      id: null,
+      numero: null,
+      basada_en: p.id,
+      basada_en_numero: p.numero,
+      fecha: hoyISO(),
+    };
+    // Desde el editor se conserva el cliente elegido: de la plantilla solo se copia el trabajo
+    if (mantenerCliente && actual.cliente_id) {
+      Object.assign(extra, {
+        cliente_id: actual.cliente_id,
+        cliente_nombre: actual.cliente_nombre,
+        cliente_documento: actual.cliente_documento,
+        cliente_telefono: actual.cliente_telefono,
+        cliente_direccion: actual.cliente_direccion,
+      });
+    }
+    cargarEnFormulario(desdeDB(p, extra));
     irATab('editor');
-    mensaje($('#editor-msg'), `Copia de la N.° ${numeroProforma(p.numero)} lista para editar.`, 'ok');
+    mensaje($('#editor-msg'), `Plantilla N.° ${numeroProforma(p.numero)} copiada. Edita y guarda: saldrá con número nuevo.`, 'ok');
     campos.trabajo.focus();
   } catch (err) {
     alert(`No se pudo abrir: ${err.message}`);
@@ -736,7 +775,7 @@ async function abrirProforma(id, imprimir = false) {
 $('#tbody-historial').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.base) return usarComoBase(b.dataset.base);
+  if (b.dataset.plantilla) return usarComoPlantilla(b.dataset.plantilla);
   if (b.dataset.abrir) return abrirProforma(b.dataset.abrir);
   if (b.dataset.imprimir) return abrirProforma(b.dataset.imprimir, true);
   if (b.dataset.borrar) {
@@ -788,11 +827,14 @@ async function cargarClientes() {
 const dlg = $('#dlg-cliente');
 const formCli = $('#form-cliente');
 let clienteEditando = null;
+let clienteDesdeEditor = false;
 
-function abrirDialogoCliente(c = null) {
+function abrirDialogoCliente(c = null, { desdeEditor = false, inicial = {} } = {}) {
   clienteEditando = c;
+  clienteDesdeEditor = desdeEditor;
   $('#dlg-cliente-titulo').textContent = c ? 'Editar cliente' : 'Registrar cliente';
-  for (const k of ['nombre', 'documento', 'telefono', 'direccion', 'email', 'notas']) formCli.elements[k].value = c?.[k] ?? '';
+  const base = c ?? inicial;
+  for (const k of ['nombre', 'documento', 'telefono', 'direccion', 'email', 'notas']) formCli.elements[k].value = base?.[k] ?? '';
   mensaje($('#dlg-cliente-msg'), '');
   dlg.showModal();
 }
@@ -810,14 +852,19 @@ formCli.addEventListener('submit', async (e) => {
     ['nombre', 'documento', 'telefono', 'direccion', 'email', 'notas'].map((k) => [k, textoNull(formCli.elements[k].value)]),
   );
   const res = clienteEditando
-    ? await db.from('clientes').update(datos).eq('id', clienteEditando.id)
-    : await db.from('clientes').insert(datos);
+    ? await db.from('clientes').update(datos).eq('id', clienteEditando.id).select().single()
+    : await db.from('clientes').insert(datos).select().single();
   if (res.error) {
     const dup = res.error.code === '23505';
-    return mensaje($('#dlg-cliente-msg'), dup ? 'Ya existe otro cliente con ese DNI/RUC.' : `No se pudo guardar: ${res.error.message}`, 'error');
+    return mensaje($('#dlg-cliente-msg'), dup ? 'Ya existe otro cliente con ese DNI/RUC. Búscalo en "Buscar cliente".' : `No se pudo guardar: ${res.error.message}`, 'error');
   }
   dlg.close();
-  cargarClientes();
+  if (clienteDesdeEditor) {
+    seleccionarCliente(res.data);
+    mensaje($('#editor-msg'), `Cliente ${res.data.nombre} registrado y elegido para esta proforma.`, 'ok');
+  } else {
+    cargarClientes();
+  }
 });
 
 $('#tbody-clientes').addEventListener('click', async (e) => {
