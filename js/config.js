@@ -2,7 +2,7 @@
 // SUPABASE_URL y SUPABASE_KEY salen del panel de Supabase:
 //   Project Settings → API → Project URL y la clave "publishable" (o "anon").
 // Esa clave es pública: los datos están protegidos por las políticas RLS
-// de supabase/schema.sql (solo correos en la tabla usuarios_permitidos).
+// de supabase/schema.sql (cada cuenta solo ve sus propios datos).
 export const SUPABASE_URL = 'https://rqxnrplkbctcicaozgrt.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_C5mu2SE6VR3yZZ9R8YqYQg_7C_Ff_CT';
 

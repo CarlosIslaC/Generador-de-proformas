@@ -26,14 +26,10 @@ App web para registrar clientes, crear proformas, guardarlas en una base de dato
 
 1. En [supabase.com](https://supabase.com) crea un proyecto (por ejemplo `proformas`).
 2. Abre **SQL Editor**, pega todo `supabase/schema.sql` y ejecútalo.
-3. Agrega los correos que pueden usar la app (solo ellos ven los datos):
-   ```sql
-   insert into public.usuarios_permitidos (email) values ('tu-correo@ejemplo.com');
-   ```
-4. En **Project Settings → API** copia la *Project URL* y la clave *publishable* (o *anon*) y pégalas en `js/config.js`.
-5. Abre la app, escribe tu correo y una contraseña y pulsa **Crear cuenta con estos datos**. Si Supabase pide confirmar el correo, confírmalo y luego inicia sesión.
+3. En **Project Settings → API** copia la *Project URL* y la clave *publishable* (o *anon*) y pégalas en `js/config.js`.
+4. Abre la app, escribe tu correo y una contraseña y pulsa **Crear cuenta con estos datos**. Si Supabase pide confirmar el correo, confírmalo y luego inicia sesión.
 
-La clave publishable es pública a propósito: la protección está en las reglas RLS de `schema.sql`, que solo dejan leer y escribir a los correos de `usuarios_permitidos`.
+La clave publishable es pública a propósito: la protección está en las reglas RLS de `schema.sql`, que hacen que cada cuenta solo vea y modifique sus propios clientes y proformas. Cualquiera puede crear una cuenta y empezar a usarla al instante; la numeración de proformas es propia de cada cuenta.
 
 ## Probar en tu computadora
 

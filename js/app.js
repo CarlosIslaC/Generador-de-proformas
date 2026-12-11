@@ -731,6 +731,7 @@ function explicarError(err) {
     return `falta el dato "${NOMBRES_CAMPO[col] ?? col ?? 'obligatorio'}". Revísalo y vuelve a guardar. (${texto})`;
   }
   if (err?.code === '23503') return 'el cliente elegido ya no existe. Vuelve a buscarlo o regístralo.';
+  if (err?.code === '42501' || /row-level security/i.test(texto)) return 'la sesión no es válida para guardar. Sal y vuelve a iniciar sesión.';
   if (/Failed to fetch|NetworkError/i.test(texto)) return 'no hay conexión a internet. Revisa la conexión y vuelve a intentar.';
   if (/JWT|session|401/i.test(texto)) return 'la sesión venció. Sal y vuelve a iniciar sesión.';
   return texto;
