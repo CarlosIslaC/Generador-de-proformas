@@ -863,7 +863,11 @@ function abrirWhatsapp() {
   $('#wpp-numero').value = numeroWhatsapp(actual.cliente_telefono);
   $('#wpp-numero').setCustomValidity('');
   $('#wpp-mensaje').value = mensajeWhatsapp();
-  $('#wpp-nota').hidden = puedeCompartirArchivos();
+  const celular = puedeCompartirArchivos();
+  $('#wpp-nota').hidden = celular;
+  $('#wpp-nota-celular').hidden = !celular;
+  $('#btn-wpp-texto').hidden = !celular;
+  $('#wpp-estado').textContent = '';
   dlgWpp.showModal();
   if (!$('#wpp-numero').value) $('#wpp-numero').focus();
   else $('#btn-wpp-enviar').focus();
@@ -904,12 +908,44 @@ $('#form-wpp').addEventListener('submit', (e) => {
   const texto = $('#wpp-mensaje').value;
   const archivo = new File([pdfBlob], nombreArchivoPdf(), { type: 'application/pdf' });
   if (navigator.canShare?.({ files: [archivo] })) {
-    navigator.share({ files: [archivo], title: 'Proforma', text: texto }).catch(() => {});
+    // En el celular se comparte SOLO el archivo: si va junto con texto,
+    // WhatsApp (Android e iPhone) suele mandar únicamente el texto y descarta el PDF.
+    // El mensaje se copia para pegarlo en el chat, o se manda con "Enviar mensaje".
+    navigator.clipboard?.writeText(texto).catch(() => {});
+    navigator
+      .share({ files: [archivo] })
+      .then(() => {
+        mensaje(
+          $('#wpp-estado'),
+          'PDF compartido. El mensaje quedó copiado: pégalo en el chat, o pulsa «Enviar mensaje al número».',
+          'ok',
+        );
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError') {
+          mensaje($('#wpp-estado'), 'Envío cancelado. Vuelve a pulsar «Enviar PDF por WhatsApp» y elige WhatsApp.', 'error');
+          return;
+        }
+        console.error(err);
+        descargarPdf();
+        mensaje(
+          $('#wpp-estado'),
+          `El celular no dejó compartir el PDF (${err?.message || err}). Se descargó: adjúntalo en WhatsApp con el clip 📎.`,
+          'error',
+        );
+      });
     return;
   }
   descargarPdf();
   window.open(`https://wa.me/${num}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
   mensaje($('#wpp-estado'), 'PDF descargado. En el chat que se abrió, adjúntalo con el clip 📎 y envía.', 'ok');
+});
+$('#btn-wpp-texto').addEventListener('click', () => {
+  const inputNum = $('#wpp-numero');
+  const num = numeroWhatsapp(inputNum.value);
+  inputNum.setCustomValidity(num.length < 10 ? 'Escribe el número con código de país, ej.: 51947959199' : '');
+  if (!inputNum.reportValidity()) return;
+  window.open(`https://wa.me/${num}?text=${encodeURIComponent($('#wpp-mensaje').value)}`, '_blank', 'noopener');
 });
 $('#wpp-numero').addEventListener('input', (e) => e.target.setCustomValidity(''));
 $('#btn-wpp-descargar').addEventListener('click', async () => {
