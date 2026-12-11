@@ -4,9 +4,10 @@ App web para registrar clientes, crear proformas, guardarlas en una base de dato
 
 ## Qué hace
 
-- **Clientes**: se registran una vez (nombre, DNI/RUC, celular, dirección). Al hacer una proforma escribes el nombre o el DNI y se llenan sus datos solos.
+- **Clientes**: se registran desde la pestaña Clientes o directamente en la proforma (botón **+ Registrar cliente**). Al hacer una proforma escribes el nombre o el DNI y se llenan sus datos solos.
+- **Historial en la misma proforma**: al elegir un cliente aparece su historial. Eliges la que más se parezca con **Usar como plantilla** o empiezas con **+ Proforma nueva**. También puedes buscar plantillas en las proformas de todos los clientes.
+- **Plantillas, no ediciones**: una proforma guardada no se modifica. Al usarla como plantilla se copia en una proforma nueva, que sale con **otro número**. La pestaña Historial sigue disponible para buscar, ver y reimprimir.
 - **Proformas**: se guardan los datos (no imágenes), cada una con su número correlativo (N.° 00001, 00002…).
-- **Historial**: busca por cliente, DNI, trabajo o número. Con **Usar como base** se copia una proforma parecida, la editas y al guardar sale con **otro número**; la original no se toca.
 - **Imprimir**: imprime la hoja A4 (o "Guardar como PDF" desde el diálogo de impresión).
 - Si se cierra el navegador sin guardar, el borrador se recupera al volver.
 

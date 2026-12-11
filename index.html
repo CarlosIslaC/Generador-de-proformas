@@ -28,7 +28,21 @@
     </div>
     <button type="submit" class="btn btn-primary">Iniciar sesión</button>
     <button type="button" id="btn-registrarse" class="btn btn-link">Crear cuenta con estos datos</button>
+    <button type="button" id="btn-olvide" class="btn btn-link">Olvidé mi contraseña</button>
     <p id="login-msg" class="msg" role="status" aria-live="polite"></p>
+  </form>
+</main>
+
+<!-- ============ Nueva contraseña (desde el correo de recuperación) ============ -->
+<main id="vista-nueva-clave" class="login" hidden>
+  <form id="form-nueva-clave" class="login-card" aria-labelledby="nueva-clave-titulo">
+    <h1 id="nueva-clave-titulo">Nueva contraseña</h1>
+    <div class="field">
+      <label for="nueva-clave">Contraseña nueva (mínimo 6 caracteres)</label>
+      <input type="password" id="nueva-clave" name="password" autocomplete="new-password" minlength="6" required>
+    </div>
+    <button type="submit" class="btn btn-primary">Guardar contraseña</button>
+    <p id="nueva-clave-msg" class="msg" role="status" aria-live="polite"></p>
   </form>
 </main>
 
@@ -69,8 +83,11 @@
         <legend>Cliente</legend>
         <div class="field buscador">
           <label for="buscar-cliente">Buscar cliente registrado (nombre o DNI/RUC)</label>
-          <input type="search" id="buscar-cliente" autocomplete="off" spellcheck="false" enterkeyhint="search"
-                 aria-controls="resultados-cliente" aria-expanded="false" placeholder="Ej.: Jimy o 4512…">
+          <div class="buscador-fila">
+            <input type="search" id="buscar-cliente" autocomplete="off" spellcheck="false" enterkeyhint="search"
+                   aria-controls="resultados-cliente" aria-expanded="false" placeholder="Ej.: Carlos o 4512…">
+            <button type="button" id="btn-registrar-cliente" class="btn">+ Registrar cliente</button>
+          </div>
           <ul id="resultados-cliente" class="resultados" role="listbox" hidden></ul>
         </div>
         <p id="cliente-vinculado" class="chip" hidden></p>
@@ -92,10 +109,19 @@
             <input id="cli-direccion" name="cliente_direccion" autocomplete="off">
           </div>
         </div>
-        <div id="previas-cliente" hidden>
-          <h3 class="subhead">Proformas anteriores de este cliente</h3>
+        <section id="previas-cliente" class="mini-historial" aria-labelledby="previas-titulo" hidden>
+          <div class="mini-historial-head">
+            <h3 id="previas-titulo" class="subhead">Historial del cliente</h3>
+            <button type="button" id="btn-proforma-nueva-cliente" class="btn btn-sm btn-primary">+ Proforma nueva</button>
+          </div>
+          <p class="mini-ayuda">Elige la que más se parezca y úsala como plantilla: se copia en una proforma nueva y la original no cambia. Si ninguna se parece, usa <strong>+ Proforma nueva</strong>.</p>
+          <div class="field">
+            <label for="buscar-plantilla">Buscar plantilla en todas las proformas (por trabajo o cliente)</label>
+            <input type="search" id="buscar-plantilla" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Ej.: techo, portón, baranda…">
+          </div>
           <ul id="lista-previas" class="lista-mini"></ul>
-        </div>
+          <p id="previas-vacio" class="mini-ayuda" hidden></p>
+        </section>
       </fieldset>
 
       <fieldset>
@@ -137,8 +163,7 @@
       </fieldset>
 
       <div class="acciones">
-        <button type="submit" class="btn btn-primary" data-accion="nueva">Guardar como nueva</button>
-        <button type="submit" class="btn" data-accion="actualizar" id="btn-actualizar" hidden>Guardar cambios en esta</button>
+        <button type="submit" class="btn btn-primary">Guardar proforma</button>
         <button type="button" class="btn" id="btn-imprimir">Imprimir</button>
       </div>
       <p id="editor-msg" class="msg" role="status" aria-live="polite"></p>
