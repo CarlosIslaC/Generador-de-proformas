@@ -28,7 +28,21 @@
     </div>
     <button type="submit" class="btn btn-primary">Iniciar sesión</button>
     <button type="button" id="btn-registrarse" class="btn btn-link">Crear cuenta con estos datos</button>
+    <button type="button" id="btn-olvide" class="btn btn-link">Olvidé mi contraseña</button>
     <p id="login-msg" class="msg" role="status" aria-live="polite"></p>
+  </form>
+</main>
+
+<!-- ============ Nueva contraseña (desde el correo de recuperación) ============ -->
+<main id="vista-nueva-clave" class="login" hidden>
+  <form id="form-nueva-clave" class="login-card" aria-labelledby="nueva-clave-titulo">
+    <h1 id="nueva-clave-titulo">Nueva contraseña</h1>
+    <div class="field">
+      <label for="nueva-clave">Contraseña nueva (mínimo 6 caracteres)</label>
+      <input type="password" id="nueva-clave" name="password" autocomplete="new-password" minlength="6" required>
+    </div>
+    <button type="submit" class="btn btn-primary">Guardar contraseña</button>
+    <p id="nueva-clave-msg" class="msg" role="status" aria-live="polite"></p>
   </form>
 </main>
 

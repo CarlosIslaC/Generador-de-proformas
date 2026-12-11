@@ -867,7 +867,7 @@ for (const t of $$('.tab')) t.addEventListener('click', () => irATab(t.dataset.t
    Sesión
    ========================================================= */
 function mostrar(vista) {
-  for (const id of ['vista-login', 'vista-config', 'vista-app']) $(`#${id}`).hidden = id !== vista;
+  for (const id of ['vista-login', 'vista-config', 'vista-app', 'vista-nueva-clave']) $(`#${id}`).hidden = id !== vista;
 }
 
 async function iniciarApp() {
@@ -890,14 +890,20 @@ $('#form-login').addEventListener('submit', async (e) => {
   mensaje(msg, '');
 });
 
-$('#btn-registrarse').addEventListener('click', async () => {
+const urlApp = () => location.origin + location.pathname;
+
+$('#btn-registrarse').addEventListener('click', async (e) => {
   const f = $('#form-login');
   if (!f.reportValidity()) return;
   const msg = $('#login-msg');
+  // evita doble clic (cada clic manda otro correo y anula el enlace anterior)
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  setTimeout(() => (btn.disabled = false), 5000);
   const { data, error } = await db.auth.signUp({
     email: f.email.value.trim(),
     password: f.password.value,
-    options: { emailRedirectTo: location.origin + location.pathname },
+    options: { emailRedirectTo: urlApp() },
   });
   if (error) return mensaje(msg, `No se pudo crear la cuenta: ${error.message}`, 'error');
   mensaje(
@@ -906,6 +912,50 @@ $('#btn-registrarse').addEventListener('click', async () => {
     'ok',
   );
 });
+
+$('#btn-olvide').addEventListener('click', async () => {
+  const email = $('#login-email');
+  const msg = $('#login-msg');
+  email.setCustomValidity('');
+  if (!email.value.trim() || !email.checkValidity()) {
+    email.setCustomValidity('Escribe tu correo para enviarte el enlace.');
+    email.reportValidity();
+    email.focus();
+    return;
+  }
+  mensaje(msg, 'Enviando…');
+  const { error } = await db.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: urlApp() });
+  if (error) return mensaje(msg, `No se pudo enviar: ${error.message}`, 'error');
+  mensaje(msg, 'Te enviamos un correo. Abre el enlace (el último que llegue) para poner una contraseña nueva.', 'ok');
+});
+$('#login-email').addEventListener('input', (e) => e.target.setCustomValidity(''));
+
+let recuperando = false;
+$('#form-nueva-clave').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget;
+  if (!f.reportValidity()) return;
+  const msg = $('#nueva-clave-msg');
+  mensaje(msg, 'Guardando…');
+  const { error } = await db.auth.updateUser({ password: f.password.value });
+  if (error) return mensaje(msg, `No se pudo cambiar: ${error.message}`, 'error');
+  recuperando = false;
+  f.reset();
+  mensaje(msg, '');
+  iniciarApp();
+});
+
+// Errores que Supabase devuelve en la URL al abrir un enlace del correo
+function errorDeEnlace() {
+  const datos = new URLSearchParams(location.hash.slice(1) || location.search.slice(1));
+  const codigo = datos.get('error_code');
+  if (!codigo) return null;
+  history.replaceState(null, '', urlApp());
+  if (codigo === 'otp_expired') {
+    return 'Ese enlace ya no sirve (venció o se envió uno más nuevo). Usa el último correo que te llegó, o intenta iniciar sesión: si ya confirmaste, tu cuenta está activa.';
+  }
+  return `El enlace del correo dio un error: ${datos.get('error_description') || codigo}`;
+}
 
 $('#btn-salir').addEventListener('click', () => db.auth.signOut());
 
@@ -916,7 +966,15 @@ async function arrancar() {
   }
   db = createClient(SUPABASE_URL, SUPABASE_KEY);
   let enApp = false;
-  db.auth.onAuthStateChange((_evento, sesion) => {
+  const errEnlace = errorDeEnlace();
+  db.auth.onAuthStateChange((evento, sesion) => {
+    if (evento === 'PASSWORD_RECOVERY') {
+      recuperando = true;
+      mostrar('vista-nueva-clave');
+      setTimeout(() => $('#nueva-clave').focus(), 0);
+      return;
+    }
+    if (recuperando) return;
     if (sesion && !enApp) {
       enApp = true;
       // fuera del callback para no bloquear el cliente de auth
@@ -924,6 +982,7 @@ async function arrancar() {
     } else if (!sesion) {
       enApp = false;
       mostrar('vista-login');
+      if (errEnlace) mensaje($('#login-msg'), errEnlace, 'error');
     }
   });
 }
