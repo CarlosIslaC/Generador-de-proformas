@@ -11,7 +11,12 @@ create table if not exists public.usuarios_permitidos (
 alter table public.usuarios_permitidos enable row level security;
 -- Sin políticas: nadie la lee desde la app; se administra desde el panel de Supabase.
 
-create or replace function public.es_usuario_permitido()
+-- La función va en un esquema privado (no expuesto por la API).
+create schema if not exists privado;
+revoke all on schema privado from public, anon;
+grant usage on schema privado to authenticated;
+
+create or replace function privado.es_usuario_permitido()
 returns boolean
 language sql
 stable
@@ -23,8 +28,8 @@ as $$
     where lower(u.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
   );
 $$;
-revoke all on function public.es_usuario_permitido() from public, anon;
-grant execute on function public.es_usuario_permitido() to authenticated;
+revoke all on function privado.es_usuario_permitido() from public, anon;
+grant execute on function privado.es_usuario_permitido() to authenticated;
 
 -- ---------------------------------------------------------------
 -- Fecha de actualización automática
@@ -107,13 +112,13 @@ alter table public.proformas enable row level security;
 drop policy if exists "clientes: usuarios permitidos" on public.clientes;
 create policy "clientes: usuarios permitidos" on public.clientes
   for all to authenticated
-  using ((select public.es_usuario_permitido()))
-  with check ((select public.es_usuario_permitido()));
+  using ((select privado.es_usuario_permitido()))
+  with check ((select privado.es_usuario_permitido()));
 
 drop policy if exists "proformas: usuarios permitidos" on public.proformas;
 create policy "proformas: usuarios permitidos" on public.proformas
   for all to authenticated
-  using ((select public.es_usuario_permitido()))
-  with check ((select public.es_usuario_permitido()));
+  using ((select privado.es_usuario_permitido()))
+  with check ((select privado.es_usuario_permitido()));
 
 revoke all on public.clientes, public.proformas from anon;

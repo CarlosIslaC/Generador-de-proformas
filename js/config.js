@@ -3,8 +3,8 @@
 //   Project Settings → API → Project URL y la clave "publishable" (o "anon").
 // Esa clave es pública: los datos están protegidos por las políticas RLS
 // de supabase/schema.sql (solo correos en la tabla usuarios_permitidos).
-export const SUPABASE_URL = '';
-export const SUPABASE_KEY = '';
+export const SUPABASE_URL = 'https://rqxnrplkbctcicaozgrt.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_C5mu2SE6VR3yZZ9R8YqYQg_7C_Ff_CT';
 
 // Datos fijos de la empresa que salen en cada proforma.
 export const EMPRESA = {

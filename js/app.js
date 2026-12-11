@@ -894,7 +894,11 @@ $('#btn-registrarse').addEventListener('click', async () => {
   const f = $('#form-login');
   if (!f.reportValidity()) return;
   const msg = $('#login-msg');
-  const { data, error } = await db.auth.signUp({ email: f.email.value.trim(), password: f.password.value });
+  const { data, error } = await db.auth.signUp({
+    email: f.email.value.trim(),
+    password: f.password.value,
+    options: { emailRedirectTo: location.origin + location.pathname },
+  });
   if (error) return mensaje(msg, `No se pudo crear la cuenta: ${error.message}`, 'error');
   mensaje(
     msg,
