@@ -15,7 +15,7 @@ export const EMPRESA = {
   oficina: 'Pablo Federico Llontop N.° 883 — Pacasmayo',
   ciudad: 'Pacasmayo',
   celular: '947 959 199',
-  email: 'eduruizx23@gmail.com',
+  email: 'metalicaspairazaman@gmail.com',
   dniContratista: '72470722',
   logo: './pasted-1786377489535-0-msnf18la-vxhg.png',
 };
