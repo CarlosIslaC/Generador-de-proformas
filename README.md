@@ -41,11 +41,16 @@ python3 -m http.server 8000
 
 y entra a <http://localhost:8000>. También se puede publicar tal cual en Netlify o GitHub Pages.
 
+## Publicación
+
+La app es estática: funciona igual en **GitHub Pages** (https://carlosislac.github.io/Generador-de-proformas/) y en Netlify. El botón «Reactivar base de datos» solo funciona en Netlify (usa una función); en GitHub Pages la base se reactiva sola con GitHub Actions.
+
 ## Si la base de datos se pausa
 
 El plan gratis de Supabase pausa la base tras 7 días sin uso. **Los datos no se borran**: solo quedan apagados hasta que se reactiva.
 
-- `netlify/functions/mantener-activa.mts` consulta la base todos los días (8:17 a. m. de Perú) para que no se pause.
+- `.github/workflows/mantener-base.yml` (GitHub Actions, gratis) consulta la base cada hora para que no se pause y, si está en pausa, la reactiva sola. Para que pueda reactivarla necesita el secreto **`SUPABASE_ACCESS_TOKEN`** en GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
+- `netlify/functions/mantener-activa.mts` hace la consulta diaria desde Netlify.
 - Si aun así se pausa, la app muestra arriba el aviso **«La base de datos está en pausa»** con el botón **Reactivar base de datos**. Cualquier usuario puede pulsarlo; tarda de 3 a 10 minutos y muestra una barra con el porcentaje aproximado de avance.
 - El botón usa `netlify/functions/reactivar-base.mts`, que necesita la variable de entorno **`SUPABASE_ACCESS_TOKEN`** en Netlify:
   1. En Supabase: **Account → Access Tokens** (supabase.com/dashboard/account/tokens) → *Generate new token*.

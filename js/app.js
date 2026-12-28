@@ -1327,7 +1327,10 @@ async function estadoBase(metodo = 'GET') {
   try {
     datos = await r.json();
   } catch {
-    throw new Error('El botón todavía no está disponible en esta página. Avisa al administrador.');
+    // En GitHub Pages no hay funciones: la reactiva sola el flujo de GitHub Actions.
+    const e = new Error('Desde esta página no se puede reactivar con el botón, pero la base se reactiva sola en menos de 1 hora. Espera y recarga la página.');
+    e.sinFuncion = true;
+    throw e;
   }
   if (!r.ok) throw new Error(datos.mensaje || `Error ${r.status}`);
   return datos.estado;
