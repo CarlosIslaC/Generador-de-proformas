@@ -732,6 +732,7 @@ function explicarError(err) {
   }
   if (err?.code === '23503') return 'el cliente elegido ya no existe. Vuelve a buscarlo o regístralo.';
   if (err?.code === '42501' || /row-level security/i.test(texto)) return 'la sesión no es válida para guardar. Sal y vuelve a iniciar sesión.';
+  if (/Failed to fetch|NetworkError/i.test(texto)) revisarBase();
   if (/Failed to fetch|NetworkError/i.test(texto)) return 'no hay conexión a internet. Revisa la conexión y vuelve a intentar.';
   if (/JWT|session|401/i.test(texto)) return 'la sesión venció. Sal y vuelve a iniciar sesión.';
   return texto;
@@ -1199,7 +1200,10 @@ async function iniciarApp() {
   if (!actual.cliente_nombre) $('#buscar-cliente').focus();
   // Comprobar que el usuario tiene permiso (RLS devuelve vacío o error si no)
   const { error } = await db.from('clientes').select('id', { head: true, count: 'exact' });
-  if (error) mensaje($('#editor-msg'), `Sin acceso a la base de datos: ${error.message}`, 'error');
+  if (error) {
+    const ok = await revisarBase();
+    mensaje($('#editor-msg'), ok ? `Sin acceso a la base de datos: ${error.message}` : 'La base de datos está en pausa: pulsa «Reactivar base de datos» arriba.', 'error');
+  }
 }
 
 $('#form-login').addEventListener('submit', async (e) => {
@@ -1209,7 +1213,12 @@ $('#form-login').addEventListener('submit', async (e) => {
   const msg = $('#login-msg');
   mensaje(msg, 'Entrando…');
   const { error } = await db.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
-  if (error) return mensaje(msg, 'Correo o contraseña incorrectos.', 'error');
+  if (error) {
+    if (esErrorDeConexion(error) || error.status >= 500 || !(await revisarBase())) {
+      return mensaje(msg, 'No se pudo conectar con la base de datos. Si arriba dice que está en pausa, pulsa «Reactivar base de datos».', 'error');
+    }
+    return mensaje(msg, 'Correo o contraseña incorrectos.', 'error');
+  }
   mensaje(msg, '');
 });
 
@@ -1280,6 +1289,73 @@ function errorDeEnlace() {
   return `El enlace del correo dio un error: ${datos.get('error_description') || codigo}`;
 }
 
+
+/* ---------- Base de datos en pausa ---------- */
+// Supabase (plan gratis) pausa la base tras días sin uso. Si no responde, se muestra
+// un aviso con un botón que la reactiva mediante la función /api/reactivar-base.
+async function baseResponde() {
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/health`, {
+      headers: { apikey: SUPABASE_KEY },
+      signal: AbortSignal.timeout(10000),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function revisarBase() {
+  const ok = await baseResponde();
+  $('#aviso-pausa').hidden = ok;
+  return ok;
+}
+
+const esErrorDeConexion = (err) => /Failed to fetch|NetworkError|Load failed|fetch failed|timeout/i.test(`${err?.message ?? err}`);
+
+async function estadoBase(metodo = 'GET') {
+  const r = await fetch('/api/reactivar-base', { method: metodo, cache: 'no-store' });
+  let datos = {};
+  try {
+    datos = await r.json();
+  } catch {
+    throw new Error('El botón todavía no está disponible en esta página. Avisa al administrador.');
+  }
+  if (!r.ok) throw new Error(datos.mensaje || `Error ${r.status}`);
+  return datos.estado;
+}
+
+let reactivando = false;
+$('#btn-reactivar').addEventListener('click', async () => {
+  if (reactivando) return;
+  reactivando = true;
+  const btn = $('#btn-reactivar');
+  const msg = $('#reactivar-msg');
+  btn.disabled = true;
+  mensaje(msg, 'Pidiendo a Supabase que la encienda…');
+  try {
+    await estadoBase('POST');
+    const inicio = Date.now();
+    // suele tardar de 2 a 5 minutos
+    while (Date.now() - inicio < 15 * 60 * 1000) {
+      const min = Math.floor((Date.now() - inicio) / 60000);
+      mensaje(msg, `Encendiendo… suele tardar de 2 a 5 minutos (${min} min). No cierres esta página.`);
+      await new Promise((r) => setTimeout(r, 15000));
+      const estado = await estadoBase('GET').catch(() => '');
+      if (estado === 'ACTIVE_HEALTHY' && (await baseResponde())) {
+        mensaje(msg, 'Lista. Recargando…', 'ok');
+        setTimeout(() => location.reload(), 1200);
+        return;
+      }
+    }
+    mensaje(msg, 'Está tardando más de lo normal. Espera unos minutos y recarga la página.', 'error');
+  } catch (err) {
+    mensaje(msg, `No se pudo reactivar: ${err.message || err}`, 'error');
+  }
+  btn.disabled = false;
+  reactivando = false;
+});
+
 $('#btn-salir').addEventListener('click', () => db.auth.signOut());
 
 async function arrancar() {
@@ -1288,6 +1364,7 @@ async function arrancar() {
     return;
   }
   db = createClient(SUPABASE_URL, SUPABASE_KEY);
+  revisarBase();
   let enApp = false;
   const errEnlace = errorDeEnlace();
   db.auth.onAuthStateChange((evento, sesion) => {

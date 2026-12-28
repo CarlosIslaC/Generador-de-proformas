@@ -307,3 +307,15 @@ dialog h2 { font-size: 1.5rem; text-transform: uppercase; margin-bottom: 12px; }
   .preview { zoom: 1; width: auto; }
   .hoja { box-shadow: none; width: 210mm; min-height: 297mm; }
 }
+
+/* Aviso de base de datos en pausa */
+.aviso-pausa {
+  position: sticky; top: 0; z-index: 50;
+  background: #fff4e0; border-bottom: 3px solid var(--dorado);
+  padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+}
+.aviso-pausa[hidden] { display: none; }
+.aviso-pausa p { margin: 0; flex: 1 1 260px; }
+.aviso-pausa .msg { flex-basis: 100%; min-height: 0; }
+.aviso-pausa .msg:empty { display: none; }
+@media print { .aviso-pausa { display: none !important; } }
