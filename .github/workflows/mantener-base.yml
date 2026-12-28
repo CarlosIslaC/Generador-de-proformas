@@ -1,0 +1,40 @@
+# Mantiene activa la base de datos de Supabase (plan gratis) sin depender de Netlify.
+# - Cada hora consulta la base: así Supabase no la pausa por falta de uso (pausa a los 7 días).
+# - Si tiene el secreto SUPABASE_ACCESS_TOKEN y la base igual está en pausa, la reactiva sola (a más tardar en 1 hora).
+# También se puede correr a mano: Actions → "Mantener base activa" → Run workflow.
+name: Mantener base activa
+
+on:
+  schedule:
+    - cron: '17 * * * *' # cada hora, al minuto 17
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  mantener:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROYECTO: rqxnrplkbctcicaozgrt
+      SUPABASE_URL: https://rqxnrplkbctcicaozgrt.supabase.co
+      # clave publishable: es pública a propósito (la seguridad está en RLS)
+      SUPABASE_KEY: sb_publishable_C5mu2SE6VR3yZZ9R8YqYQg_7C_Ff_CT
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - name: Reactivar si está en pausa
+        if: env.SUPABASE_ACCESS_TOKEN != ''
+        run: |
+          estado=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROYECTO" | jq -r .status)
+          echo "Estado de la base: $estado"
+          if [ "$estado" = "INACTIVE" ] || [ "$estado" = "PAUSED" ]; then
+            curl -sf -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+              "https://api.supabase.com/v1/projects/$PROYECTO/restore"
+            echo "Se pidió reactivar la base."
+          fi
+      - name: Consultar la base
+        run: |
+          codigo=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $SUPABASE_KEY" \
+            "$SUPABASE_URL/rest/v1/proformas?select=id&limit=1")
+          echo "Respuesta de la base: $codigo"
