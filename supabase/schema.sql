@@ -119,3 +119,16 @@ create policy "proformas: solo del dueño" on public.proformas
   with check (usuario_id = (select auth.uid()));
 
 revoke all on public.clientes, public.proformas from anon;
+
+-- ---------------------------------------------------------------
+-- Ping: consulta mínima para que Supabase no pause la base por
+-- inactividad (la usan GitHub Actions y la función de Netlify).
+-- ---------------------------------------------------------------
+create or replace function public.ping()
+returns integer
+language sql
+stable
+set search_path = ''
+as $$ select 1 $$;
+revoke all on function public.ping() from public;
+grant execute on function public.ping() to anon, authenticated;
