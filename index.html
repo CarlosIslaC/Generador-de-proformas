@@ -12,6 +12,17 @@
 </head>
 <body>
 
+<!-- ============ Aviso: base de datos en pausa ============ -->
+<div id="aviso-pausa" class="aviso-pausa" role="alert" hidden>
+  <p><strong>La base de datos está en pausa.</strong> Supabase la apaga cuando no se usa por varios días. Puedes encenderla tú mismo:</p>
+  <button type="button" id="btn-reactivar" class="btn btn-primary">Reactivar base de datos</button>
+  <div class="avance">
+    <progress id="reactivar-progreso" max="100" value="0" aria-label="Avance de la reactivación" hidden></progress>
+    <span id="reactivar-pct" hidden>0 %</span>
+  </div>
+  <p id="reactivar-msg" class="msg" aria-live="polite"></p>
+</div>
+
 <!-- ============ Inicio de sesión ============ -->
 <main id="vista-login" class="login" hidden>
   <form id="form-login" class="login-card" aria-labelledby="login-titulo">
