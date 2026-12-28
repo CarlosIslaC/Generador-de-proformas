@@ -1308,6 +1308,14 @@ async function baseResponde() {
 async function revisarBase() {
   const ok = await baseResponde();
   $('#aviso-pausa').hidden = ok;
+  if (!ok && !reactivando) {
+    // si alguien ya la está reactivando, mostrar el avance sin pulsar nada
+    estadoBase('GET')
+      .then((estado) => {
+        if (estado === 'RESTORING' || estado === 'COMING_UP') seguirReactivacion(false);
+      })
+      .catch(() => {});
+  }
   return ok;
 }
 
@@ -1325,28 +1333,68 @@ async function estadoBase(metodo = 'GET') {
   return datos.estado;
 }
 
+// Supabase no da un porcentaje real: se estima por la etapa en que está
+// (pausada → restaurando → encendiendo → lista) y el tiempo que lleva en ella.
+const ETAPAS = {
+  INACTIVE: [0, 5],
+  PAUSED: [0, 5],
+  RESTORING: [5, 70],
+  COMING_UP: [70, 95],
+  ACTIVE_HEALTHY: [95, 100],
+};
+const NOMBRE_ETAPA = {
+  INACTIVE: 'En pausa',
+  PAUSED: 'En pausa',
+  RESTORING: 'Restaurando los datos',
+  COMING_UP: 'Encendiendo',
+  ACTIVE_HEALTHY: 'Casi lista',
+};
+
+function pintarAvance(pct, texto) {
+  const barra = $('#reactivar-progreso');
+  barra.hidden = false;
+  barra.value = pct;
+  $('#reactivar-pct').textContent = `${Math.round(pct)} %`;
+  $('#reactivar-pct').hidden = false;
+  mensaje($('#reactivar-msg'), texto);
+}
+
 let reactivando = false;
-$('#btn-reactivar').addEventListener('click', async () => {
+async function seguirReactivacion(pedirReactivar) {
   if (reactivando) return;
   reactivando = true;
   const btn = $('#btn-reactivar');
   const msg = $('#reactivar-msg');
   btn.disabled = true;
-  mensaje(msg, 'Pidiendo a Supabase que la encienda…');
+  let pct = 0;
   try {
-    await estadoBase('POST');
+    if (pedirReactivar) {
+      pintarAvance(1, 'Pidiendo a Supabase que la encienda…');
+      await estadoBase('POST');
+    }
     const inicio = Date.now();
-    // suele tardar de 2 a 5 minutos
-    while (Date.now() - inicio < 15 * 60 * 1000) {
-      const min = Math.floor((Date.now() - inicio) / 60000);
-      mensaje(msg, `Encendiendo… suele tardar de 2 a 5 minutos (${min} min). No cierres esta página.`);
-      await new Promise((r) => setTimeout(r, 15000));
-      const estado = await estadoBase('GET').catch(() => '');
+    let etapa = '';
+    let inicioEtapa = Date.now();
+    while (Date.now() - inicio < 30 * 60 * 1000) {
+      const estado = await estadoBase('GET').catch(() => etapa || 'RESTORING');
+      if (estado !== etapa) {
+        etapa = estado;
+        inicioEtapa = Date.now();
+      }
       if (estado === 'ACTIVE_HEALTHY' && (await baseResponde())) {
-        mensaje(msg, 'Lista. Recargando…', 'ok');
+        pintarAvance(100, 'Lista. Recargando…');
+        msg.className = 'msg ok';
         setTimeout(() => location.reload(), 1200);
         return;
       }
+      const [desde, hasta] = ETAPAS[estado] ?? [5, 95];
+      const seg = (Date.now() - inicioEtapa) / 1000;
+      // avanza rápido al principio y más lento después, sin llegar al tope de la etapa
+      const estimado = desde + (hasta - desde) * (1 - Math.exp(-seg / 150));
+      pct = Math.min(99, Math.max(pct, estimado));
+      const min = Math.floor((Date.now() - inicio) / 60000);
+      pintarAvance(pct, `${NOMBRE_ETAPA[estado] ?? 'Encendiendo'}… suele tardar de 3 a 10 minutos (${min} min). No cierres esta página.`);
+      await new Promise((r) => setTimeout(r, 10000));
     }
     mensaje(msg, 'Está tardando más de lo normal. Espera unos minutos y recarga la página.', 'error');
   } catch (err) {
@@ -1354,7 +1402,9 @@ $('#btn-reactivar').addEventListener('click', async () => {
   }
   btn.disabled = false;
   reactivando = false;
-});
+}
+
+$('#btn-reactivar').addEventListener('click', () => seguirReactivacion(true));
 
 $('#btn-salir').addEventListener('click', () => db.auth.signOut());
 

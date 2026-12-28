@@ -46,7 +46,7 @@ y entra a <http://localhost:8000>. También se puede publicar tal cual en Netlif
 El plan gratis de Supabase pausa la base tras 7 días sin uso. **Los datos no se borran**: solo quedan apagados hasta que se reactiva.
 
 - `netlify/functions/mantener-activa.mts` consulta la base todos los días (8:17 a. m. de Perú) para que no se pause.
-- Si aun así se pausa, la app muestra arriba el aviso **«La base de datos está en pausa»** con el botón **Reactivar base de datos**. Cualquier usuario puede pulsarlo; tarda de 2 a 5 minutos.
+- Si aun así se pausa, la app muestra arriba el aviso **«La base de datos está en pausa»** con el botón **Reactivar base de datos**. Cualquier usuario puede pulsarlo; tarda de 3 a 10 minutos y muestra una barra con el porcentaje aproximado de avance.
 - El botón usa `netlify/functions/reactivar-base.mts`, que necesita la variable de entorno **`SUPABASE_ACCESS_TOKEN`** en Netlify:
   1. En Supabase: **Account → Access Tokens** (supabase.com/dashboard/account/tokens) → *Generate new token*.
   2. En Netlify: **Project configuration → Environment variables → Add a variable**: nombre `SUPABASE_ACCESS_TOKEN`, valor el token, alcance que incluya **Functions**.
