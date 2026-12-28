@@ -35,6 +35,8 @@ jobs:
           fi
       - name: Consultar la base
         run: |
-          codigo=$(curl -s -o /dev/null -w '%{http_code}' -H "apikey: $SUPABASE_KEY" \
-            "$SUPABASE_URL/rest/v1/proformas?select=id&limit=1")
+          # public.ping() hace un "select 1" en la base: cuenta como actividad y no expone datos
+          codigo=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "apikey: $SUPABASE_KEY" \
+            -H "Content-Type: application/json" -d '{}' "$SUPABASE_URL/rest/v1/rpc/ping")
           echo "Respuesta de la base: $codigo"
+          [ "$codigo" = "200" ]
